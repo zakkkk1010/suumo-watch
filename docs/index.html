@@ -376,9 +376,11 @@ function household(x, park){
 }
 // 建物の駐車場情報（SUUMO詳細ページの掲載から）
 function parkingOf(list){
-  const withFee = list.filter(x => x.park_min);
-  const txt = (list.find(x => x.parking) || {}).parking || "";
-  const avail = (list.find(x => x.park_avail) || {}).park_avail || "";
+  const real = list.filter(x => x.parking && !/^[-ー－―]$/.test(x.parking.trim()));
+  const withFee = real.filter(x => x.park_min);
+  const txt = (real[0] || {}).parking || "";
+  const av = real.map(x => x.park_avail);
+  const avail = av.includes("空有") ? "空有" : av.includes("空無") ? "空無" : av.includes("無") ? "無" : av.includes("近隣") ? "近隣" : av[0] || "";
   if (withFee.length) {
     const lo = Math.min(...withFee.map(x => x.park_min)), hi = Math.max(...withFee.map(x => x.park_max || x.park_min));
     return {fee: lo, lo, hi, avail, txt};

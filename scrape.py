@@ -136,6 +136,8 @@ def fetch_detail(url: str) -> dict:
             if td:
                 park = td.get_text(" ", strip=True)
                 break
+    if park.strip() in ("-", "ー", "－", "―"):
+        park = ""
     res["parking"] = park[:80]
     fees = []
     for m in re.finditer(r"(\d+)万(\d{1,4})?円|(\d{1,3}(?:,\d{3})+|\d{4,6})円", park):
