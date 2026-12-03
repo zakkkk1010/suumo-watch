@@ -419,7 +419,7 @@ const factorBars = (W, f, note) => `<div class="fx">${W.map(([k, lab, w]) =>
 const DIRS_GOOD = ["南", "南東", "南西"];
 const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 864e5);
 const median = xs => { const s = xs.slice().sort((a, b) => a - b); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
-const yen = m => m >= 10000 ? `${Math.floor(m / 10000)}億${m % 10000 ? (m % 10000).toLocaleString() + "万" : ""}円` : `${m.toLocaleString()}万円`;
+const yen = m => m == null || isNaN(m) ? "—" : m >= 10000 ? `${Math.floor(m / 10000)}億${m % 10000 ? (m % 10000).toLocaleString() + "万" : ""}円` : `${m.toLocaleString()}万円`;
 
 function buildingStats(b, model, allRecs){
   const done = allRecs.filter(r => !r.selling && r.date);
@@ -485,9 +485,10 @@ function analyze(x, b, model, st, allRecs, watchStart, park){
     if (sim.length >= 3) pts.push([d <= 45 ? "good" : d >= 120 ? "bad" : "neu", `売れやすさ：同じくらいの広さ（${Math.round(area)}㎡前後）は直近4年で${sim.length}件、掲載期間の中央値${d}日。${d <= 45 ? "回転が速く、売るときも安心。" : d >= 120 ? "売れるまで時間がかかりがち。" : "標準的。"}`]);
   }
   // 同じ部屋の過去
-  const same = st.done.filter(r => r.floor === floor && Math.abs(r.area - area) < 0.1).sort((a, c) => c.date.localeCompare(a.date));
+  const prOf = r => r.price || (r.tsubo && r.area ? Math.round(r.tsubo * r.area / TSUBO) : null);
+  const same = st.done.filter(r => r.floor === floor && Math.abs(r.area - area) < 0.1 && prOf(r)).sort((a, c) => c.date.localeCompare(a.date));
   if (same.length && x.tsubo) {
-    const s = same[0], ch = Math.round(((parseFloat(x.tsubo) * area / TSUBO) - s.price) / s.price * 100);
+    const s = {...same[0], price: prOf(same[0])}, ch = Math.round(((parseFloat(x.tsubo) * area / TSUBO) - s.price) / s.price * 100);
     pts.push([ch >= 15 && yearsAgo(s.date) > -2 ? "bad" : "neu", `同じ部屋の履歴：${s.date.slice(0, 7).replace("-", "/")}に${yen(s.price)}で売り出し → 今回${ch >= 0 ? "+" : ""}${ch}%。` +
       (ch >= 15 && yearsAgo(s.date) > -2 ? "短期間で大きく上乗せ（転売の可能性）、交渉材料に。" : same.length > 1 ? `過去${same.length}回売りに出た部屋。` : "")]);
   }
@@ -502,7 +503,7 @@ function analyze(x, b, model, st, allRecs, watchStart, park){
     pts.push([nego ? "good" : "neu", `掲載状況：売り出しから${days}日${cut ? `・値下げ${sell.changes}回（${yen(sell.first_price)}→${yen(sell.price)}）` : ""}。` +
       (nego ? "売主が値下げに応じる余地あり。" : days <= 14 ? "出たばかり。良い部屋なら早く決まることも。" : "")]);
     const relist = st.done.find(r => r.floor === floor && Math.abs(r.area - area) < 0.1 && r.end && daysBetween(r.end, startD) >= 0 && daysBetween(r.end, startD) <= 30);
-    if (relist) { score += 1; for (let i = pts.length - 1; i >= 0; i--) if (pts[i][1].startsWith("同じ部屋の履歴") && pts[i][1].includes("+0%")) pts.splice(i, 1); pts.push(["good", `再掲載：${relist.end.slice(5).replace("-", "/")}まで${yen(relist.price)}で${daysBetween(relist.date, relist.end)}日売れず、いったん取り下げて再び売り出し。交渉余地が大きい。`]); }
+    if (relist) { score += 1; for (let i = pts.length - 1; i >= 0; i--) if (pts[i][1].startsWith("同じ部屋の履歴") && pts[i][1].includes("+0%")) pts.splice(i, 1); pts.push(["good", `再掲載：${relist.end.slice(5).replace("-", "/")}まで${prOf(relist) ? yen(prOf(relist)) + "で" : ""}${daysBetween(relist.date, relist.end)}日売れず、いったん取り下げて再び売り出し。交渉余地が大きい。`]); }
   }
   // 直近2年の同じ部屋の掲載を合計（売れ残りの長さ）
   const chain = allRecs.filter(r => isSame(r) && r.date && yearsAgo(r.date) > -2);
@@ -703,7 +704,8 @@ function render(){
     const st = buildingStats(b, model, recs);
     const park = parkingOf(list, (data.park_fees || {})[b.name], areaFee[b.src], (data.park_state || {})[b.name], b.park);
     const seenU = new Set(); for (const x of list) { const k = `${parseInt(x.floor)}|${parseFloat(x.area)}`; x._dup = seenU.has(k); seenU.add(k); }
-    const an = new Map(list.map(x => [x.id, analyze(x, b, model, st, recs, data.watch_start?.[b.src], park)]));
+    const an = new Map(list.map(x => { try { return [x.id, analyze(x, b, model, st, recs, data.watch_start?.[b.src], park)]; }
+      catch (e) { console.error(e); return [x.id, {score: 0, verdict: {k: "hold", t: "分析エラー"}, pts: [["neu", "この物件の分析中にエラーが出ました。"]], diff: null, est: null}]; } }));
     const uniq = list.filter(x => !x._dup);
     const ks = uniq.map(x => an.get(x.id).verdict.k);
     const offSuumo = recs.filter(r => r.selling && !list.some(x => parseInt(x.floor) === r.floor && Math.abs(parseFloat(x.area) - r.area) < 0.1));
