@@ -78,6 +78,7 @@ table.rec th:first-child,table.rec td:first-child{text-align:left}
 .ana li.bad::before{content:"△";color:#d0452b;left:0}
 tr.sell td{color:var(--acc);font-weight:600}
 .off{font-size:13px;background:var(--bg);border:1px dashed var(--line);border-radius:10px;padding:6px 10px;margin:0 0 8px}
+.hhnote{font-size:13px;background:var(--bg);border-radius:10px;padding:8px 10px;margin:4px 0 8px;line-height:1.5}
 .foot{font-size:12px;color:var(--sub);text-align:center;margin-top:16px}
 .foot button{font:inherit;color:var(--sub);background:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin-top:6px}
 </style>
@@ -276,8 +277,39 @@ function analyze(x, b, model, st, allRecs, watchStart){
     }
   }
   if (x._dup) pts.push(["neu", "同じ部屋が別の不動産会社からも掲載されています（実質1件）。"]);
+  const hh = household(x);
+  if (hh) pts.push([hh.be <= 0.015 ? "good" : hh.be >= 0.025 ? "bad" : "neu",
+    `家計：毎月の住居費は約${(hh.buyM / 1e4).toFixed(1)}万円（今は家賃＋駐車場で${((HH.rent + HH.parkRent) / 1e4).toFixed(1)}万円）。今の賃貸を続けて差額を年5%で運用する場合と比べ、価格が横ばいなら10年で約${Math.round(Math.abs(hh.flat) / 10) * 10}万円${hh.flat < 0 ? "不利" : "有利"}。買って得になるのは、毎年${(hh.be * 100).toFixed(1)}%以上値上がりした場合。`]);
   const verdict = !conf ? {k: "hold", t: "判定保留"} : score >= 4 && diff <= -3 ? {k: "go", t: "有力候補"} : score >= 2 ? {k: "maybe", t: "検討の価値あり"} : score >= 0 ? {k: "wait", t: "様子見"} : {k: "skip", t: "見送り"};
   return {score, verdict, pts, diff, est, lowConf};
+}
+// ===== 家計比較（今の賃貸を続けて差額を運用した場合との10年比較）=====
+// 家計の前提は暗号化データ（mr.enc の _profile）から読み込む。公開ファイルには持たない
+let HH = null;
+function tenYear(price, area, g){
+  const N = HH.years * 12, r = HH.rate / 12, n = 420, iv = HH.inv / 12;
+  const pay = price * 1e4 * r / (1 - Math.pow(1 + r, -n));
+  const bal = k => price * 1e4 * Math.pow(1 + r, k) - pay * (Math.pow(1 + r, k) - 1) / r;
+  const fees = area * 490, tax = price * 1e4 * 0.0025 / 12, rep = price * 1e4 * 0.0015 / 12;
+  const buyM = pay + fees + tax + rep + HH.parkBuy, rentM = HH.rent + HH.parkRent;
+  let ib = 0, ir = (price * 0.075 + 30) * 1e4;
+  for (let k = 1; k <= N; k++) {
+    ib *= 1 + iv; ir *= 1 + iv;
+    const d = buyM - rentM; if (d > 0) ir += d; else ib -= d;
+    if (k % 12 === 0) ib += Math.min(bal(k), 2000e4) * 0.007;
+  }
+  const sale = price * 1e4 * Math.pow(1 + g, HH.years) * (1 - 0.033) - 6.6e4 - bal(N);
+  return {diff: (sale + ib - ir) / 1e4, buyM};
+}
+function household(x){
+  if (!HH) return null;
+  const price = (() => { const s = (x.price || "").replace(/,/g, ""); const o = s.match(/(\d+(?:\.\d+)?)億/), m = s.match(/(\d+(?:\.\d+)?)万/); return (o ? +o[1] * 1e4 : 0) + (m ? +m[1] : 0); })();
+  const area = parseFloat(x.area);
+  if (!price || !area) return null;
+  const flat = tenYear(price, area, 0);
+  let lo = -0.05, hi = 0.12;
+  for (let i = 0; i < 50; i++) { const mid = (lo + hi) / 2; if (tenYear(price, area, mid).diff > 0) hi = mid; else lo = mid; }
+  return {flat: flat.diff, buyM: flat.buyM, be: hi};
 }
 const VCLS = {go: "v-go", maybe: "v-maybe", wait: "v-wait", skip: "v-skip", hold: "v-hold"};
 const JCLS = {割安: "cheap", やや割安: "cheap2", 適正: "fair", やや割高: "high2", 割高: "high"};
@@ -337,6 +369,7 @@ async function load(){
     return;
   }
   try { manual = await decryptJSON(await getText("mr.enc"), pass); } catch(e) {}
+  HH = manual._profile || null;
   // 前回開いた時刻より後に見つかった物件 = NEW
   const lastVisit = ls.get("lastVisit");
   (data.items || []).forEach(it => it.isNew = !!lastVisit && !it.initial && it.first_seen > lastVisit);
@@ -402,7 +435,10 @@ function render(){
     .flatMap(p => p.list.map(x => ({p, x, a: p.an.get(x.id)})))
     .filter(o => !o.x._dup && ["go", "maybe"].includes(o.a.verdict.k))
     .sort((u, v) => v.a.score - u.a.score || (u.a.diff ?? 0) - (v.a.diff ?? 0));
-  const pickHtml = `<section class="picks"><h3>いまの判断</h3>${picks.length ? picks.map(o => `
+  const hhAll = per.flatMap(p => p.list.filter(x => !x._dup).map(household)).filter(Boolean);
+  const minBe = hhAll.length ? Math.min(...hhAll.map(v => v.be)) : null;
+  const hhNote = minBe != null ? `<div class="hhnote">家計の目安：今の賃貸（家賃${(HH.rent / 1e4).toFixed(2)}万円＋駐車場${(HH.parkRent / 1e4).toFixed(1)}万円）を続けて差額を年${(HH.inv * 100).toFixed(0)}%で運用した場合と比べています。今出ている物件で一番条件が良いものでも、買って得になるには毎年${(minBe * 100).toFixed(1)}%以上の値上がりが必要です。</div>` : "";
+  const pickHtml = `<section class="picks"><h3>いまの判断</h3>${hhNote}${picks.length ? picks.map(o => `
     <a class="pick" href="#b${o.p.bi}"><span class="vb ${VCLS[o.a.verdict.k]}">${esc(o.a.verdict.t)}</span>
       <b>${esc(o.p.b.name)}</b> ${esc(o.x.floor ? o.x.floor + "階" : "")} ${esc(o.x.layout)} ${esc(o.x.price)}
       <span class="why">${esc((o.a.pts.find(t => t[0] === "good") || o.a.pts[0] || ["", ""])[1])}</span></a>`).join("")
