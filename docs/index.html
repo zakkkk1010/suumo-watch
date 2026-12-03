@@ -277,7 +277,7 @@ function analyze(x, b, model, st, allRecs, watchStart){
     }
   }
   if (x._dup) pts.push(["neu", "同じ部屋が別の不動産会社からも掲載されています（実質1件）。"]);
-  const hh = household(x);
+  const hh = !HH || (HH.region && b.region !== HH.region) ? null : household(x);
   if (hh) pts.push([hh.be <= 0.015 ? "good" : hh.be >= 0.025 ? "bad" : "neu",
     `家計：毎月の住居費は約${(hh.buyM / 1e4).toFixed(1)}万円（今は家賃＋駐車場で${((HH.rent + HH.parkRent) / 1e4).toFixed(1)}万円）。今の賃貸を続けて差額を年5%で運用する場合と比べ、価格が横ばいなら10年で約${Math.round(Math.abs(hh.flat) / 10) * 10}万円${hh.flat < 0 ? "不利" : "有利"}。買って得になるのは、毎年${(hh.be * 100).toFixed(1)}%以上値上がりした場合。`]);
   const verdict = !conf ? {k: "hold", t: "判定保留"} : score >= 4 && diff <= -3 ? {k: "go", t: "有力候補"} : score >= 2 ? {k: "maybe", t: "検討の価値あり"} : score >= 0 ? {k: "wait", t: "様子見"} : {k: "skip", t: "見送り"};
@@ -435,9 +435,9 @@ function render(){
     .flatMap(p => p.list.map(x => ({p, x, a: p.an.get(x.id)})))
     .filter(o => !o.x._dup && ["go", "maybe"].includes(o.a.verdict.k))
     .sort((u, v) => v.a.score - u.a.score || (u.a.diff ?? 0) - (v.a.diff ?? 0));
-  const hhAll = per.flatMap(p => p.list.filter(x => !x._dup).map(household)).filter(Boolean);
+  const hhAll = per.filter(p => HH && (!HH.region || p.b.region === HH.region)).flatMap(p => p.list.filter(x => !x._dup).map(household)).filter(Boolean);
   const minBe = hhAll.length ? Math.min(...hhAll.map(v => v.be)) : null;
-  const hhNote = minBe != null ? `<div class="hhnote">家計の目安：今の賃貸（家賃${(HH.rent / 1e4).toFixed(2)}万円＋駐車場${(HH.parkRent / 1e4).toFixed(1)}万円）を続けて差額を年${(HH.inv * 100).toFixed(0)}%で運用した場合と比べています。今出ている物件で一番条件が良いものでも、買って得になるには毎年${(minBe * 100).toFixed(1)}%以上の値上がりが必要です。</div>` : "";
+  const hhNote = minBe != null ? `<div class="hhnote">家計の目安：今の賃貸（家賃${(HH.rent / 1e4).toFixed(2)}万円＋駐車場${(HH.parkRent / 1e4).toFixed(1)}万円）を続けて差額を年${(HH.inv * 100).toFixed(0)}%で運用した場合と比べています。今の住まいと同じ地域に出ている物件で一番条件が良いものでも、買って得になるには毎年${(minBe * 100).toFixed(1)}%以上の値上がりが必要です。</div>` : "";
   const pickHtml = `<section class="picks"><h3>いまの判断</h3>${hhNote}${picks.length ? picks.map(o => `
     <a class="pick" href="#b${o.p.bi}"><span class="vb ${VCLS[o.a.verdict.k]}">${esc(o.a.verdict.t)}</span>
       <b>${esc(o.p.b.name)}</b> ${esc(o.x.floor ? o.x.floor + "階" : "")} ${esc(o.x.layout)} ${esc(o.x.price)}
