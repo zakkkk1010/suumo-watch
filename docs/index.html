@@ -196,7 +196,7 @@ details.rank>summary{font-weight:700;cursor:pointer}details.rank>summary small{f
 .rk-d{font-size:16px;text-align:right}
 details.how{margin-top:8px}details.how summary{font-size:12px;color:var(--dim);cursor:pointer}
 details.asset{margin:4px 0 10px}details.asset summary{font-size:13px;cursor:pointer}details.asset summary b{font-size:16px;margin:0 4px}details.asset summary small{color:var(--dim)}
-.fx{display:grid;gap:5px;margin:8px 0 4px}.fx-r{display:grid;grid-template-columns:76px 1fr 120px;gap:8px;align-items:center;font-size:12px}
+.fx{display:grid;gap:5px;margin:8px 0 4px}.fx-r{display:grid;grid-template-columns:88px 1fr 130px;gap:8px;align-items:center;font-size:12px}
 .fx-l small{color:var(--dim);font-size:9.5px;margin-left:3px}.fx-b{height:7px;border-radius:4px;background:var(--line);overflow:hidden}.fx-b i{display:block;height:100%;background:#8a96a8;border-radius:4px}.fx-b i.hi{background:#2f9a52}.fx-b i.lo{background:#e08a1e}
 .fx-n{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .why-list ul{margin:0;padding:0;list-style:none}
@@ -294,40 +294,44 @@ function parseMR(text){
 }
 const localRecs = name => { try { return JSON.parse(ls.get("mrrec_" + name) || "[]"); } catch(e) { return []; } };
 // ===== 資産性スコア（総合偏差値）=====
-// 重み：建物75点＋住戸25点＝100点。各指標を0〜1に正規化して重みを掛ける。
+// 調査ベースの重み：建物84点（立地30・市場評価18・建物/リスク36）＋住戸16点＝100点。
 const AW = [
-  ["walk", "駅徒歩", 15], ["station", "駅力", 12], ["trend", "売値推移", 12], ["pop", "人気", 10],
-  ["brand", "ブランド", 8], ["age", "築年", 8], ["scale", "戸数", 5], ["form", "タワー/板", 5],
+  ["walk", "駅徒歩", 13], ["access", "都心アクセス", 13], ["lines", "使える路線数", 4],
+  ["trend", "売値推移", 10], ["pop", "人気（坪単価）", 8], ["age", "築年", 10],
+  ["hazard", "災害リスク", 6], ["form", "タワー/板", 5], ["brand", "ブランド", 5],
+  ["mgmt", "管理", 4], ["scale", "戸数", 3], ["future", "将来性", 3],
 ];
-const UW = [["floor", "階数", 9], ["dir", "向き", 8], ["plan", "間取り・広さ", 8]];
+const UW = [["dir", "向き", 6], ["floor", "階数", 5], ["plan", "間取り・広さ", 5]];
 const cl01 = v => Math.max(0, Math.min(1, v));
 function assetBuilding(b, model, recs, list, peer){
   const a = b.attr || {}, f = {}, note = {};
   const st = a.st || [];
   const near = st.length ? Math.min(...st.map(x => x.w)) : null;
-  f.walk = near == null ? .5 : cl01(1 - (near - 1) / 12);
+  f.walk = near == null ? .5 : cl01(1 - (near - 1) / 12);   // 1分あたり約3%の価格差に相当
   note.walk = near == null ? "不明" : `徒歩${near}分（${st.find(x => x.w === near).n}）`;
-  const eff = st.map(x => ({n: x.n, v: x.p - 0.25 * Math.max(0, x.w - 5)})).sort((u, v) => v.v - u.v)[0];
-  f.station = eff ? cl01(eff.v / 5) : .5;
-  note.station = eff ? `${eff.n}（${"★".repeat(Math.round(Math.max(1, eff.v)))}）` : "不明";
+  f.access = a.T ? cl01(1 - (a.T - 6) / 20) : .5; note.access = a.T ? `ターミナルまで約${a.T}分` : "不明";
+  f.lines = a.lines ? cl01((a.lines - 1) / 2) : .5; note.lines = a.lines ? `${a.lines}路線` : "不明";
   if (model && model.annual != null) { f.trend = cl01((model.annual + 0.02) / 0.08); note.trend = `年${model.annual >= 0 ? "+" : ""}${(model.annual * 100).toFixed(1)}%`; }
   else { f.trend = .5; note.trend = "データ不足（中立）"; }
   const ts = model ? model.predict() : median([...recs.filter(r => !r.selling).map(r => r.tsubo), ...list.map(x => x.tsubo).filter(Boolean)]);
   if (ts && peer && peer.median) { const r = ts / peer.median; f.pop = cl01((r - 0.8) / 0.5);
-    note.pop = `坪単価が同区・同世代の${r >= 1 ? "+" : ""}${Math.round((r - 1) * 100)}%`;
-    if (r < 0.75) { f.pop = .5 + (f.pop - .5) * .4; note.pop += "（区内の格差が大きく参考値）"; } }
+    note.pop = `同区・同世代比${r >= 1 ? "+" : ""}${Math.round((r - 1) * 100)}%`;
+    if (r < 0.75) { f.pop = .5 + (f.pop - .5) * .4; note.pop += "（参考値）"; } }
   else { f.pop = .5; note.pop = "データ不足（中立）"; }
-  f.brand = a.bs ?? .5; note.brand = a.brand || "不明";
   const age = a.built ? new Date().getFullYear() - a.built : null;
-  f.age = age == null ? .5 : cl01(1 - age / 35); note.age = age == null ? "不明" : `築${age}年`;
+  f.age = age == null ? .5 : cl01(1 - age / 30); note.age = age == null ? "不明" : `築${age}年`;
+  f.hazard = a.hz ?? .5; note.hazard = a.hzN || "不明";
+  f.form = a.type === "タワー" ? 1 : .5; note.form = a.type || "板";
+  f.brand = a.bs ?? .5; note.brand = a.brand || "不明";
+  f.mgmt = a.mg ? cl01((a.mg - 50) / 50) : .5; note.mgmt = a.mg ? `管理適正評価${a.mg}点` : "未公表（中立）";
   const u = a.units || parseInt((b.info.match(/(\d+)戸/) || [])[1]) || null;
   f.scale = u ? cl01(Math.log(u / 30) / Math.log(500 / 30)) : .5; note.scale = u ? `${u}戸` : "不明";
-  f.form = a.type === "タワー" ? 1 : .6; note.form = a.type || "板";
+  f.future = a.fut ?? .5; note.future = a.futN || "不明";
   const score = AW.reduce((t, [k, , w]) => t + w * f[k], 0);
   const lack = ["trend", "pop"].filter(k => /不足/.test(note[k])).length;
   return {f, note, score, lack};
 }
-const DIRSC = {南: 1, 南東: .85, 南西: .8, 東: .6, 西: .5, 北東: .35, 北西: .3, 北: .2};
+const DIRSC = {南: 1, 南東: .9, 南西: .85, 東: .7, 西: .6, 北東: .4, 北西: .35, 北: .3};  // 南北で約15%差
 function assetUnit(x, b, st){
   const f = {}, note = {};
   const fl = parseInt(x.floor) || 0, mx = Math.max((b.attr || {}).floors || 0, st.maxFloor || 0, fl);
@@ -651,10 +655,10 @@ function render(){
   // ---- 資産性 偏差値（監視中の全棟で標準化）----
   for (const p of per) p.asset = assetBuilding(p.b, p.model, p.recs, p.list, (data.bench || {})[p.bi]?.peer);
   const bs = per.map(p => p.asset.score), mu = bs.reduce((a, c) => a + c, 0) / bs.length;
-  const sd = Math.sqrt(bs.reduce((a, c) => a + (c - mu) ** 2, 0) / bs.length) || 1, sdT = Math.sqrt(sd * sd + 16);
+  const sd = Math.sqrt(bs.reduce((a, c) => a + (c - mu) ** 2, 0) / bs.length) || 1, sdT = Math.sqrt(sd * sd + 7);
   for (const p of per) {
     p.asset.dev = Math.round(50 + 10 * (p.asset.score - mu) / sd);
-    p.unitA = new Map(p.list.map(x => { const u = assetUnit(x, p.b, p.st); return [x.id, {...u, dev: Math.round(50 + 10 * (p.asset.score + u.score - mu - 12.5) / sdT)}]; }));
+    p.unitA = new Map(p.list.map(x => { const u = assetUnit(x, p.b, p.st); return [x.id, {...u, dev: Math.round(50 + 10 * (p.asset.score + u.score - mu - 8) / sdT)}]; }));
     for (const x of p.list) { const u = p.unitA.get(x.id), A = p.an.get(x.id);
       const good = UW.filter(([k]) => u.f[k] >= .8).map(([, l]) => l), bad = UW.filter(([k]) => u.f[k] < .4).map(([, l]) => l);
       A.pts.unshift([u.dev >= 55 ? "good" : u.dev < 45 ? "bad" : "neu", `資産性：総合偏差値${u.dev}（建物${p.asset.dev}${good.length ? "、この部屋は" + good.join("・") + "が強み" : ""}${bad.length ? "、" + bad.join("・") + "が弱み" : ""}）。`]); }
@@ -694,8 +698,12 @@ function render(){
         ${rk.map((p, i) => { const top = AW.filter(([k]) => p.asset.f[k] >= .75).slice(0, 2).map(([, l]) => l), low = AW.filter(([k]) => p.asset.f[k] < .35).slice(0, 2).map(([, l]) => l);
           return `<a class="rk" href="#b${p.bi}" data-open="b${p.bi}"><span class="rk-i">${i + 1}</span><span class="rk-n">${esc(p.b.name)}<small>${top.length ? "◎" + esc(top.join("・")) : ""}${low.length ? " ▲" + esc(low.join("・")) : ""}${p.asset.lack ? " ※一部データ不足" : ""}</small></span>
             <span class="rk-bar"><i class="${devCls(p.asset.dev)}" style="width:${Math.max(4, Math.min(100, (p.asset.dev - 30) / 45 * 100)).toFixed(0)}%"></i></span><b class="rk-d ${devCls(p.asset.dev)}">${p.asset.dev}</b></a>`; }).join("")}
-        <details class="how"><summary>偏差値の出し方</summary><div class="hint">建物75点：駅徒歩15・駅力12・売値推移12・人気10・ブランド8・築年8・戸数5・タワー/板5。住戸25点：階数9・向き8・間取り/広さ8。<br>
-        各指標を0〜1に換算して重みを掛け、監視中の${per.length}棟の平均を50として標準化。駅力は駅の格（乗換・ターミナル性）を5段階で評価し、遠い駅は1分ごとに減点。売値推移はマンションレビュー＋記録からの年率、人気は坪単価が同じ区・同世代の中古平均より何%高いか。データ不足の項目は中立（0.5）で計算。部屋ごとの偏差値は建物の点に階数・向き・間取りを足したもの。重みは中古の売れやすさ・値下がりしにくさに効く順の経験則で、統計的に推定したものではありません。</div></details>
+        <details class="how"><summary>偏差値の出し方（調査ベース）</summary><div class="hint">
+        <b>立地30</b>：駅徒歩13（徒歩1分ごとに価格約3%差）・都心アクセス13（ターミナルまで徒歩＋乗車の分数。乗車1分ごとに約2.5%差）・路線数4。<br>
+        <b>市場評価18</b>：売値推移10（同じマンションの年率）・人気8（同じ区・同世代より坪単価が何%高いか）。<br>
+        <b>建物・リスク36</b>：築年10（5年ごとに㎡単価が約8〜13%下がる）・災害リスク6（浸水想定・地盤）・タワー/板5（タワーは値上がりが大きいが希少性は低下中）・ブランド5（近年の値上がり率ランキング）・管理4（管理適正評価の公表値）・戸数3・将来性3（再開発）。<br>
+        <b>住戸16</b>：向き6（南と北で約15%差）・階数5・間取り/広さ5。<br>
+        各指標を0〜1に換算して重みを掛け、監視中の${per.length}棟の平均を50として標準化。データがない項目は中立（0.5）。重みは公表された価格への影響度を、この17棟の間の差の大きさに当てはめて決めた推計で、厳密な回帰分析ではありません。</div></details>
       </details>`; })()}
   </section>`;
 
