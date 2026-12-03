@@ -246,10 +246,17 @@ def main():
 
     # ---- 坪単価と相場判定 ----
     history = prev_data.get("history", {})
+    # 物件リストの並びが変わっても、履歴の物件番号を名前で付け直す
+    _old = [b["name"] for b in prev_data.get("buildings", [])]
+    _new = {b["name"]: i for i, b in enumerate(BUILDINGS)}
+    for h in history.values():
+        if "bn" not in h and 0 <= h.get("b", -1) < len(_old):
+            h["bn"] = _old[h["b"]]
+        h["b"] = _new.get(h.get("bn"), -1)
     for it in found.values():
         it["tsubo"] = tsubo_price(it)
         if it["tsubo"]:
-            history[it["id"]] = {"b": it["b"], "tsubo": it["tsubo"], "area": it.get("area"),
+            history[it["id"]] = {"b": it["b"], "bn": BUILDINGS[it["b"]]["name"], "tsubo": it["tsubo"], "area": it.get("area"),
                                  "floor": it.get("floor"), "seen": now[:10]}
     for h in history.values():  # 名前が変わった場合に備えて b を検証
         h["b"] = h["b"] if h["b"] < len(BUILDINGS) else -1
