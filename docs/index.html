@@ -58,8 +58,6 @@ table.rec th:first-child,table.rec td:first-child{text-align:left}
 .mrimp,.mrclr{min-height:40px;padding:0 14px;border:0;border-radius:8px;background:var(--acc);color:#fff;font:600 14px inherit}
 .mrclr{background:var(--dim)}
 #gate{display:flex;gap:8px;margin:4px 0 16px}#gate[hidden]{display:none}
-#tokForm{display:flex;gap:8px;margin-top:10px}#tokForm[hidden]{display:none}#tokForm input{flex:1;font:16px inherit;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}#tokForm button{padding:0 16px;border:0;border-radius:10px;background:var(--acc);color:#fff;font:700 15px inherit}
-.upd{color:var(--acc);font-weight:700}
 #gate input{flex:1;font:16px inherit;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
 #gate button{min-height:48px;padding:0 20px;border:0;border-radius:10px;background:var(--acc);color:#fff;font:700 16px inherit}
 .picks{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-bottom:14px}
@@ -199,8 +197,7 @@ details.bld>summary{gap:10px}
   <form id="gate" hidden><input id="pass" type="password" autocomplete="current-password" placeholder="合言葉"><button>開く</button></form>
   <nav id="tabs"></nav>
   <div id="list"></div>
-  <div class="foot">3時間ごとに自動チェックしています。<br><span id="autoState"></span><br><button id="reset">NEWの基準をリセット</button> <button id="tokBtn"></button>
-  <form id="tokForm" hidden><input id="tok" type="password" autocomplete="off" placeholder="github_pat_… を貼り付け"><button>保存</button></form></div>
+  <div class="foot">3時間ごとに自動チェックしています。<br><button id="reset">NEWの基準をリセット</button></div>
 </main>
 <script>
 {
@@ -515,10 +512,6 @@ async function load(){
     return;
   }
   try { manual = await decryptJSON(await getText("mr.enc"), pass); } catch(e) {}
-  apply(data, manual);
-  autoRefresh();
-}
-function apply(data, manual){
   HH = manual._profile || null;
   // 前回開いた時刻より後に見つかった物件 = NEW
   const lastVisit = ls.get("lastVisit");
@@ -527,67 +520,6 @@ function apply(data, manual){
   cache = {data, lastVisit, manual};
   render();
 }
-
-// ---- 開いた時の自動更新（GitHub Actions をその場で起動）----
-const REPO = "zakkkk1010/suumo-watch", WF = "watch.yml", MIN_GAP = 30 * 60e3;
-let refreshing = false, autoMsg = "";
-const gh = (path, opt = {}) => fetch("https://api.github.com/repos/" + REPO + path, {...opt, cache: "no-store",
-  headers: {Authorization: "Bearer " + ls.get("tok"), Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(opt.headers || {})}});
-const sleep = ms => new Promise(r => setTimeout(r, ms));
-function showAuto(msg){
-  autoMsg = msg;
-  $("#autoState").innerHTML = ls.get("tok") ? (msg ? `<span class="upd">⟳ ${esc(msg)}</span>` : "開いた時の自動更新：ON（前回から30分以上たっていれば取得）") : "開いた時の自動更新：OFF";
-  $("#tokBtn").textContent = ls.get("tok") ? "自動更新を解除" : "開いた時の自動更新を設定";
-  const sub = $("#sub"); if (sub && msg) { sub.querySelector(".upd")?.remove(); sub.insertAdjacentHTML("beforeend", `<br><span class="upd">⟳ ${esc(msg)}</span>`); }
-}
-async function autoRefresh(force){
-  if (!ls.get("tok") || refreshing || !cache) { showAuto(""); return; }
-  const old = cache.data.checked_at;
-  if (!force && Date.now() - new Date(old) < MIN_GAP) { showAuto(""); return; }
-  refreshing = true;
-  try {
-    const t0 = new Date(Date.now() - 60e3).toISOString();
-    let r = await gh(`/actions/workflows/${WF}/runs?per_page=5`);
-    if (r.status === 401 || r.status === 403 || r.status === 404) throw new Error("トークンが無効か権限不足です（設定し直してください）");
-    const runs = (await r.json()).workflow_runs || [];
-    if (!runs.some(x => x.status !== "completed")) {
-      r = await gh(`/actions/workflows/${WF}/dispatches`, {method: "POST", body: JSON.stringify({ref: "main"})});
-      if (!r.ok) throw new Error("更新を開始できませんでした（" + r.status + "）");
-    }
-    showAuto("最新を取得中…（2〜3分）");
-    const pass = ls.get("pass");
-    for (let i = 0; i < 30; i++) {
-      await sleep(15e3);
-      const fr = await gh("/contents/docs/data.enc?ref=main&t=" + Date.now(), {headers: {Accept: "application/vnd.github.raw"}});
-      if (fr.ok) {
-        const d = await decryptJSON(await fr.text(), pass);
-        if (d.checked_at > old) { apply(d, cache.manual); showAuto(""); $("#sub").insertAdjacentHTML("beforeend", `<br><span class="upd">✓ 最新に更新しました</span>`); refreshing = false; return; }
-      }
-      if (i > 3 && i % 2 === 0) {
-        const rr = await gh(`/actions/workflows/${WF}/runs?per_page=3`);
-        const rs = ((await rr.json()).workflow_runs || []).filter(x => x.created_at >= t0);
-        if (rs.length && rs.every(x => x.status === "completed")) {
-          if (rs.some(x => x.conclusion !== "success")) throw new Error("取得に失敗しました（前回の結果を表示中）");
-          if (i > 8) break;
-        }
-      }
-    }
-    showAuto(""); $("#sub").insertAdjacentHTML("beforeend", `<br><span class="upd">新しい結果はまだありません</span>`);
-  } catch(e) {
-    showAuto(""); $("#sub").insertAdjacentHTML("beforeend", `<br><span class="upd">⚠ ${esc(e.message || e)}</span>`);
-  }
-  refreshing = false;
-}
-$("#tokBtn").addEventListener("click", () => {
-  if (ls.get("tok")) { try { localStorage.removeItem("hw_tok"); } catch(e) {} showAuto(""); return; }
-  $("#tokForm").hidden = false; $("#tok").focus();
-});
-$("#tokForm").addEventListener("submit", e => {
-  e.preventDefault();
-  const v = $("#tok").value.trim(); if (!v) return;
-  ls.set("tok", v); $("#tok").value = ""; $("#tokForm").hidden = true; autoRefresh(true);
-});
-showAuto("");
 
 function render(){
   if (!cache) return;
