@@ -139,7 +139,10 @@ function buildModel(recs){
   if (useF) cF = c[ci++];
   const typical = recs.reduce((s, r) => s + r.area, 0) / n;
   const midFloor = floors.slice().sort((a, b) => a - b)[Math.floor(n / 2)];
-  const pAt = (area, floor, t) => Math.exp(c[0] + (useT ? cT * (t || 0) : 0) + (useA ? cA * (area || typical) : 0) + (useF ? cF * (floor || midFloor) : 0));
+  const aMin = Math.min(...recs.map(r => r.area)), aMax = Math.max(...recs.map(r => r.area));
+  const fMin = Math.min(...floors), fMax = Math.max(...floors);
+  const cl = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const pAt = (area, floor, t) => Math.exp(c[0] + (useT ? cT * (t || 0) : 0) + (useA ? cA * cl(area || typical, aMin, aMax) : 0) + (useF ? cF * cl(floor || midFloor, fMin, fMax) : 0));
   return {n, annual: useT ? Math.exp(cT) - 1 : null, typical, floorPrem: useF ? Math.exp(cF) - 1 : null, recs,
     predict: (area, floor) => pAt(area, floor, 0), predictAt: pAt};
 }
@@ -194,16 +197,26 @@ function buildingStats(b, model, allRecs){
 }
 
 function analyze(x, b, model, st, allRecs, watchStart){
+  model = model;
   const pts = []; let score = 0, conf = !!model;
   const area = parseFloat(x.area), floor = parseInt(x.floor) || 0, dir = x.dir || "";
+  const isSame = r => r.floor === floor && Math.abs(r.area - area) < 0.1;
+  if (model && model.recs.some(isSame)) {           // 同じ部屋の過去の売出価格は相場計算から除く
+    const m2 = buildModel(allRecs.filter(r => !isSame(r)));
+    if (m2) model = m2;
+  }
   // 価格
   let diff = null;
+  let est = null, lowConf = false;
   if (model && x.tsubo) {
-    const est = model.predict(area, floor); diff = (x.tsubo - est) / est * 100;
-    score += diff <= -8 ? 3 : diff <= -5 ? 2 : diff <= -3 ? 1 : diff < 3 ? 0 : diff < 8 ? -1 : -2;
+    est = model.predict(area, floor); diff = (x.tsubo - est) / est * 100;
+    lowConf = !model.recs.some(r => Math.abs(r.area - area) <= 8);
+    const ps = diff <= -8 ? 3 : diff <= -5 ? 2 : diff <= -3 ? 1 : diff < 3 ? 0 : diff < 8 ? -1 : -2;
+    score += lowConf ? Math.sign(ps) * Math.min(1, Math.abs(ps)) : ps;
     pts.push([diff <= -3 ? "good" : diff >= 3 ? "bad" : "neu",
       `価格：同じ広さ・階・今の時期で補正した相場（坪${Math.round(est)}万円）より${Math.abs(Math.round(diff))}%${diff < 0 ? "安い" : "高い"}。` +
-      (diff <= -8 ? "明確に割安。" : diff <= -3 ? "やや割安。" : diff < 3 ? "ほぼ相場どおり。" : diff < 8 ? "やや強気の値付け。" : "割高、値下げ待ちが妥当。")]);
+      (diff <= -8 ? "明確に割安。" : diff <= -3 ? "やや割安。" : diff < 3 ? "ほぼ相場どおり。" : diff < 8 ? "やや強気の値付け。" : "割高、値下げ待ちが妥当。") +
+      (lowConf ? "ただし同じくらいの広さの事例がこの部屋以外になく、近い広さからの推定のため参考値。" : "")]);
   } else if (x.peer_ref) {
     pts.push(["neu", `価格：このマンションの相場データが未登録のため判定保留（参考：近隣の築年が近い物件より${x.peer_ref.diff > 0 ? "+" : ""}${x.peer_ref.diff}%）。`]);
   }
@@ -249,20 +262,34 @@ function analyze(x, b, model, st, allRecs, watchStart){
     const relist = st.done.find(r => r.floor === floor && Math.abs(r.area - area) < 0.1 && r.end && daysBetween(r.end, startD) >= 0 && daysBetween(r.end, startD) <= 30);
     if (relist) { score += 1; for (let i = pts.length - 1; i >= 0; i--) if (pts[i][1].startsWith("同じ部屋の履歴") && pts[i][1].includes("+0%")) pts.splice(i, 1); pts.push(["good", `再掲載：${relist.end.slice(5).replace("-", "/")}まで${yen(relist.price)}で${daysBetween(relist.date, relist.end)}日売れず、いったん取り下げて再び売り出し。交渉余地が大きい。`]); }
   }
+  // 直近2年の同じ部屋の掲載を合計（売れ残りの長さ）
+  const chain = allRecs.filter(r => isSame(r) && r.date && yearsAgo(r.date) > -2);
+  if (chain.length >= 2) {
+    const today = new Date().toISOString().slice(0, 10);
+    const total = chain.reduce((s, r) => s + daysBetween(r.date, r.end || today), 0);
+    const hi = Math.max(...chain.map(r => r.first_price || r.price), ...chain.map(r => r.price));
+    const first = chain.map(r => r.date).sort()[0];
+    if (total >= 150) {
+      score += 1;
+      for (let i = pts.length - 1; i >= 0; i--) if (pts[i][1].startsWith("再掲載")) pts.splice(i, 1);
+      pts.push(["good", `長期売れ残り：${first.slice(0, 7).replace("-", "/")}以降、同じ部屋が${chain.length}回出し直され計${total}日掲載（最高${yen(hi)}）。この値段では買い手がついていない＝大きめの値下げ交渉が通りやすい。`]);
+    }
+  }
+  if (x._dup) pts.push(["neu", "同じ部屋が別の不動産会社からも掲載されています（実質1件）。"]);
   const verdict = !conf ? {k: "hold", t: "判定保留"} : score >= 4 && diff <= -3 ? {k: "go", t: "有力候補"} : score >= 2 ? {k: "maybe", t: "検討の価値あり"} : score >= 0 ? {k: "wait", t: "様子見"} : {k: "skip", t: "見送り"};
-  return {score, verdict, pts, diff};
+  return {score, verdict, pts, diff, est, lowConf};
 }
 const VCLS = {go: "v-go", maybe: "v-maybe", wait: "v-wait", skip: "v-skip", hold: "v-hold"};
 const JCLS = {割安: "cheap", やや割安: "cheap2", 適正: "fair", やや割高: "high2", 割高: "high"};
-function verdict(x, mr, model){
+function verdict(x, mr, model, A){
   let j = null;
   if (mr) {
     const diff = Math.round((x.tsubo - mr.tsubo) / mr.tsubo * 100);
     j = {label: diff <= -8 ? "割安" : diff >= 8 ? "割高" : "適正", diff, basis: `マンションレビュー相場 坪${Math.round(mr.tsubo)}万円`};
   } else if (model) {
-    const est = model.predict(parseFloat(x.area), parseInt(x.floor) || 0);
+    const est = A && A.est ? A.est : model.predict(parseFloat(x.area), parseInt(x.floor) || 0);
     const diff = Math.round((x.tsubo - est) / est * 100);
-    j = {label: diff <= -8 ? "割安" : diff <= -4 ? "やや割安" : diff >= 8 ? "割高" : diff >= 4 ? "やや割高" : "適正", diff, basis: `推定相場 坪${Math.round(est)}万円（同じマンションの事例${model.n}件・時期と広さで補正）`};
+    j = {label: diff <= -8 ? "割安" : diff <= -4 ? "やや割安" : diff >= 8 ? "割高" : diff >= 4 ? "やや割高" : "適正", diff, basis: `推定相場 坪${Math.round(est)}万円（同じマンションの他の部屋の事例から・時期・広さ・階で補正${A && A.lowConf ? '・参考値' : ''}）`};
   } else if (x.judge) {
     j = {label: x.judge.label, diff: x.judge.diff, basis: `${x.judge.basis} 坪${Math.round(x.judge.ref)}万円・${x.judge.n}件`};
   }
@@ -355,6 +382,7 @@ function render(){
     ];
     const model = buildModel(recs);
     const st = buildingStats(b, model, recs);
+    const seenU = new Set(); for (const x of list) { const k = `${parseInt(x.floor)}|${parseFloat(x.area)}`; x._dup = seenU.has(k); seenU.add(k); }
     const an = new Map(list.map(x => [x.id, analyze(x, b, model, st, recs, data.watch_start?.[b.src])]));
     const ks = list.map(x => an.get(x.id).verdict.k);
     const offSuumo = recs.filter(r => r.selling && !list.some(x => parseInt(x.floor) === r.floor && Math.abs(parseFloat(x.area) - r.area) < 0.1));
@@ -372,7 +400,7 @@ function render(){
   // ---- 今の注目物件 ----
   const picks = per.filter(p => view === "すべて" || (p.b.region || "その他") === view)
     .flatMap(p => p.list.map(x => ({p, x, a: p.an.get(x.id)})))
-    .filter(o => ["go", "maybe"].includes(o.a.verdict.k))
+    .filter(o => !o.x._dup && ["go", "maybe"].includes(o.a.verdict.k))
     .sort((u, v) => v.a.score - u.a.score || (u.a.diff ?? 0) - (v.a.diff ?? 0));
   const pickHtml = `<section class="picks"><h3>いまの判断</h3>${picks.length ? picks.map(o => `
     <a class="pick" href="#b${o.p.bi}"><span class="vb ${VCLS[o.a.verdict.k]}">${esc(o.a.verdict.t)}</span>
@@ -398,7 +426,7 @@ function render(){
         ${x.img && /^https:\/\//.test(x.img) ? `<img src="${esc(x.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ph'}))">` : '<div class="ph"></div>'}
         <div><div class="pr">${badges}${esc(x.price)}</div>
         <div class="meta">${esc([x.layout, x.area, x.floor && x.floor + "階"].filter(Boolean).join(" / "))}</div>
-        ${x.tsubo ? verdict(x, mr, model) : ''}
+        ${x.tsubo ? verdict(x, mr, model, A) : ''}
         <div class="meta"><b>${x.initial || x.first_seen <= (data.watch_start?.[b.src] || "") ? `掲載 ${esc(md(x.first_seen.slice(0,10)))}より前から` : `掲載 ${esc(fmt(x.first_seen))}頃（${esc(ago(x.first_seen.slice(0,10)))}）`}</b></div>
         ${x.posted ? `<div class="meta">SUUMO情報更新 ${esc(md(x.posted))}</div>` : ''}</div></a>
         <div class="ana"><span class="vb ${VCLS[A.verdict.k]}">${esc(A.verdict.t)}</span>
