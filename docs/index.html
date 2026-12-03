@@ -200,6 +200,8 @@ details.asset{margin:4px 0 10px}details.asset summary{font-size:13px;cursor:poin
 .fx-l small{color:var(--dim);font-size:9.5px;margin-left:3px}.fx-b{height:7px;border-radius:4px;background:var(--line);overflow:hidden}.fx-b i{display:block;height:100%;background:#8a96a8;border-radius:4px}.fx-b i.hi{background:#2f9a52}.fx-b i.lo{background:#e08a1e}
 .fx-n{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .why-list ul{margin:0;padding:0;list-style:none}
+.trend5{margin:6px 0 10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font-size:12.5px}.trend5>b{font-size:12px;color:var(--dim)}
+.t5r{display:grid;grid-template-columns:1fr auto 70px;gap:8px;align-items:baseline;padding:3px 0}.t5r b{font-size:14px}.t5r small{color:var(--dim);text-align:right}
 </style>
 </head>
 <body>
@@ -267,27 +269,66 @@ function buildModel(recs){
   return {n, annual: t5 ? t5.rate : null, t5, typical, floorPrem: useF ? Math.exp(cF) - 1 : null, recs,
     predict: (area, floor) => pAt(area, floor, 0), predictAt: pAt};
 }
-// 過去5年の年率：直近5年の事例だけを使い、時期による重み付けなしで「時期・広さ・階」を同時に回帰
+// ===== 売値推移（過去5年）=====
+// エリア平均：東京カンテイ 中古マンション70㎡換算価格（2021年11月→2026年8月）の年率
+const AREA_IDX = {
+  "名古屋市中心部": {from: 3401, to: 4149}, "名古屋市": {from: 2598, to: 2973},
+  "大阪市中心部": {from: 4816, to: 9465}, "大阪市": {from: 3720, to: 6543}, "東京23区": {from: 6522, to: 12677},
+};
+const IDX_YEARS = 4.75;
+const areaRate = k => AREA_IDX[k] ? Math.exp(Math.log(AREA_IDX[k].to / AREA_IDX[k].from) / IDX_YEARS) - 1 : null;
+// 重み付き最小二乗（係数と分散共分散行列）
+function wls(X, y, w){
+  const k = X[0].length, A = Array.from({length: k}, () => Array(2 * k).fill(0)), c = Array(k).fill(0);
+  X.forEach((x, n) => { for (let i = 0; i < k; i++) { c[i] += w[n] * x[i] * y[n]; for (let j = 0; j < k; j++) A[i][j] += w[n] * x[i] * x[j]; } });
+  for (let i = 0; i < k; i++) { A[i][i] += 1e-9; A[i][k + i] = 1; }
+  for (let i = 0; i < k; i++) {                       // ガウス・ジョルダンで逆行列
+    let p = i; for (let r = i + 1; r < k; r++) if (Math.abs(A[r][i]) > Math.abs(A[p][i])) p = r;
+    [A[i], A[p]] = [A[p], A[i]]; const d = A[i][i]; for (let j = 0; j < 2 * k; j++) A[i][j] /= d;
+    for (let r = 0; r < k; r++) if (r !== i) { const f = A[r][i]; for (let j = 0; j < 2 * k; j++) A[r][j] -= f * A[i][j]; }
+  }
+  const inv = A.map(r => r.slice(k)), beta = inv.map(r => r.reduce((s, v, j) => s + v * c[j], 0));
+  return {beta, inv};
+}
+// ① 補正回帰：時期・広さ(対数)・階・向き・100㎡超を同時に補正。外れ値はHuber重みで弱める
 function trend5(all){
   const rs = all.filter(r => r.tsubo > 0 && r.area > 15 && r.date && !r.selling && yearsAgo(r.date) >= -5);
   if (rs.length < 5) return null;
-  const ts = rs.map(r => yearsAgo(r.date)), span = Math.max(...ts) - Math.min(...ts);
+  const tt = rs.map(r => yearsAgo(r.date)), span = Math.max(...tt) - Math.min(...tt);
   if (span < 1.5) return null;
-  const fl = rs.map(r => r.floor || 0);
-  const useA = rs.length >= 7, useF = rs.length >= 10 && Math.max(...fl) > Math.min(...fl);
-  const feat = r => { const f = [1, yearsAgo(r.date)]; if (useA) f.push(Math.log(r.area)); if (useF) f.push(r.floor || 0); return f; };
-  const k = feat(rs[0]).length, A = Array.from({length: k}, () => Array(k + 1).fill(0));
-  for (const r of rs) { const x = feat(r), y = Math.log(r.tsubo); for (let i = 0; i < k; i++) { for (let j = 0; j < k; j++) A[i][j] += x[i] * x[j]; A[i][k] += x[i] * y; } }
-  for (let i = 0; i < k; i++) A[i][i] += 1e-9;
-  for (let i = 0; i < k; i++) {
-    let p = i; for (let r = i + 1; r < k; r++) if (Math.abs(A[r][i]) > Math.abs(A[p][i])) p = r;
-    [A[i], A[p]] = [A[p], A[i]];
-    for (let r = 0; r < k; r++) if (r !== i) { const f = A[r][i] / A[i][i]; for (let c = i; c <= k; c++) A[r][c] -= f * A[i][c]; }
+  const fl = rs.map(r => r.floor || 0), hasDir = rs.filter(r => r.dir).length >= 6, big = rs.filter(r => r.area > 100).length;
+  const useA = rs.length >= 7, useF = rs.length >= 10 && Math.max(...fl) > Math.min(...fl), useD = hasDir && rs.length >= 12, useB = big >= 2 && big < rs.length - 3;
+  const feat = r => { const f = [1, yearsAgo(r.date)]; if (useA) f.push(Math.log(r.area)); if (useF) f.push(r.floor || 0);
+    if (useD) f.push(r.dir ? (DIRSC[r.dir] ?? .6) : .6); if (useB) f.push(r.area > 100 ? 1 : 0); return f; };
+  const X = rs.map(feat), y = rs.map(r => Math.log(r.tsubo)), k = X[0].length;
+  let w = rs.map(() => 1), fit;
+  for (let it = 0; it < 6; it++) {
+    fit = wls(X, y, w);
+    const res = X.map((x, n) => y[n] - x.reduce((s, v, j) => s + v * fit.beta[j], 0));
+    const mad = median(res.map(Math.abs)) / 0.6745 || 0.05, cH = 1.345 * mad;
+    w = res.map(e => Math.abs(e) <= cH ? 1 : cH / Math.abs(e));
   }
-  const b = A[1][k] / A[1][1];
+  const res = X.map((x, n) => y[n] - x.reduce((s, v, j) => s + v * fit.beta[j], 0));
+  const sw = w.reduce((a, c) => a + c, 0), s2 = res.reduce((a, e, n) => a + w[n] * e * e, 0) / Math.max(1, sw - k);
+  const b = fit.beta[1], se = Math.sqrt(Math.max(0, s2 * fit.inv[1][1]));
   const rate = Math.max(-0.15, Math.min(0.2, Math.exp(b) - 1));
   const first = rs.reduce((m, r) => r.date < m ? r.date : m, "9999");
-  return {rate, n: rs.length, from: first.slice(0, 7).replace("-", "/"), years: span};
+  return {rate, ci: 1.96 * se, n: rs.length, from: first.slice(0, 7).replace("-", "/"), years: span, rep: repeatSales(rs)};
+}
+// ② 同じ部屋（同じ階・同じ面積）の再売り出しどうしで比較
+function repeatSales(rs){
+  const g = {};
+  for (const r of rs) { const key = `${r.floor}|${Math.round(r.area * 10)}`; (g[key] = g[key] || []).push(r); }
+  let sl = 0, st = 0, pairs = 0;
+  for (const xs of Object.values(g)) {
+    xs.sort((a, c) => a.date.localeCompare(c.date));
+    for (let i = 1; i < xs.length; i++) {
+      const dt = yearsAgo(xs[i].date) - yearsAgo(xs[i - 1].date);
+      if (dt < 0.5) continue;
+      sl += Math.log(xs[i].tsubo / xs[i - 1].tsubo); st += dt; pairs++;
+    }
+  }
+  return pairs >= 3 ? {rate: Math.exp(sl / st) - 1, pairs} : null;
 }
 // マンションレビューの「売出し履歴」表（コピーしたテキスト）を読み取る
 function parseMR(text){
@@ -334,7 +375,11 @@ function assetBuilding(b, model, recs, list, peer){
   note.walk = near == null ? "不明" : `徒歩${near}分（${st.find(x => x.w === near).n}）`;
   f.access = a.T ? cl01(1 - (a.T - 6) / 20) : .5; note.access = a.T ? `ターミナルまで約${a.T}分` : "不明";
   f.lines = a.lines ? cl01((a.lines - 1) / 2) : .5; note.lines = a.lines ? `${a.lines}路線` : "不明";
-  if (model && model.annual != null) { f.trend = cl01((model.annual + 0.02) / 0.08); note.trend = `過去5年 年${model.annual >= 0 ? "+" : ""}${(model.annual * 100).toFixed(1)}%（${model.t5.n}件）`; }
+  const ar = areaRate(a.idx);
+  if (model && model.annual != null) {
+    const ex = ar != null ? model.annual - ar : null;
+    f.trend = ex != null ? cl01((ex + 0.06) / 0.12) : cl01((model.annual + 0.02) / 0.08);
+    note.trend = `年${model.annual >= 0 ? "+" : ""}${(model.annual * 100).toFixed(1)}%` + (ex != null ? `（${a.idx}比${ex >= 0 ? "+" : ""}${(ex * 100).toFixed(1)}）` : ""); }
   else { f.trend = .5; note.trend = "データ不足（中立）"; }
   const ts = model ? model.predict() : median([...recs.filter(r => !r.selling).map(r => r.tsubo), ...list.map(x => x.tsubo).filter(Boolean)]);
   if (ts && peer && peer.median) { const r = ts / peer.median; f.pop = cl01((r - 0.8) / 0.5);
@@ -723,7 +768,7 @@ function render(){
             <span class="rk-bar"><i class="${devCls(p.asset.dev)}" style="width:${Math.max(4, Math.min(100, (p.asset.dev - 30) / 45 * 100)).toFixed(0)}%"></i></span><b class="rk-d ${devCls(p.asset.dev)}">${p.asset.dev}</b></a>`; }).join("")}
         <details class="how"><summary>偏差値の出し方（調査ベース）</summary><div class="hint">
         <b>立地30</b>：駅徒歩13（徒歩1分ごとに価格約3%差）・都心アクセス13（ターミナルまで徒歩＋乗車の分数。乗車1分ごとに約2.5%差）・路線数4。<br>
-        <b>市場評価18</b>：売値推移10（同じマンションの年率）・人気8（同じ区・同世代より坪単価が何%高いか）。<br>
+        <b>市場評価18</b>：売値推移10（過去5年の年率をエリア平均と比べた差。補正回帰＋同じ部屋の再売出しで検算）・人気8（同じ区・同世代より坪単価が何%高いか）。<br>
         <b>建物・リスク36</b>：築年10（5年ごとに㎡単価が約8〜13%下がる）・災害リスク6（浸水想定・地盤）・タワー/板5（タワーは値上がりが大きいが希少性は低下中）・ブランド5（近年の値上がり率ランキング）・管理4（管理適正評価の公表値）・戸数3・将来性3（再開発）。<br>
         <b>住戸16</b>：向き6（南と北で約15%差）・階数5・間取り/広さ5。<br>
         各指標を0〜1に換算して重みを掛け、監視中の${per.length}棟の平均を50として標準化。データがない項目は中立（0.5）。重みは公表された価格への影響度を、この17棟の間の差の大きさに当てはめて決めた推計で、厳密な回帰分析ではありません。</div></details>
@@ -797,7 +842,13 @@ function render(){
           return esc(`${r.floor}階 ${r.area}㎡ ${r.dir ? r.dir + "向き " : ""}${yen(r.price)}${d != null ? `（相場${sign(d)}%）` : ""}`);
         }).join(" ／ ")}</div>` : ""}
         ${rows}
-        ${model && model.t5 ? `<div class="hint">売値推移：過去5年（${model.t5.from}〜、${model.t5.n}件）の売り出し価格から、広さ・階の差を補正して年${sign((model.t5.rate * 100).toFixed(1))}%。</div>` : ""}
+        ${model && model.t5 ? (() => { const t = model.t5, ar = areaRate((b.attr || {}).idx), pc = v => `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)}%`;
+          const warn = t.rep && Math.abs(t.rep.rate - t.rate) > 0.03;
+          return `<div class="trend5"><b>過去5年の売値推移</b>
+            <div class="t5r"><span>補正回帰（${t.from}〜・${t.n}件）</span><b>年${pc(t.rate)}</b><small>±${(t.ci * 100).toFixed(1)}%</small></div>
+            ${t.rep ? `<div class="t5r"><span>同じ部屋の再売出し（${t.rep.pairs}組）</span><b>年${pc(t.rep.rate)}</b><small>${warn ? "⚠ 差が大きい" : "✓ 整合"}</small></div>` : `<div class="t5r"><span>同じ部屋の再売出し</span><small>組数不足</small></div>`}
+            ${ar != null ? `<div class="t5r"><span>エリア平均（${esc(b.attr.idx)}）</span><b>年${pc(ar)}</b><small>差 ${pc(t.rate - ar)}</small></div>` : ""}
+          </div>`; })() : ""}
         ${recs.length ? `<details class="mr"><summary>相場データ（事例${recs.length}件${model && model.annual != null ? `・過去5年 年${sign((model.annual * 100).toFixed(1))}%` : ""}）</summary>
           <div class="scroll"><table class="rec"><tr><th>売出開始</th><th>階</th><th>面積</th><th>向き</th><th>価格</th><th>坪単価</th></tr>${
             recs.slice().sort((a, c) => c.date.localeCompare(a.date)).map(r => `<tr${r.selling ? ' class="sell"' : ''}><td>${esc(r.date.slice(0, 7).replace("-", "/"))}${r.selling ? " 販売中" : ""}</td><td>${esc(r.floor || "")}</td><td>${esc(r.area)}</td><td>${esc(r.dir || "")}</td><td>${r.price ? esc(r.price.toLocaleString()) : "-"}</td><td>${esc(Math.round(r.tsubo))}</td></tr>`).join("")
