@@ -382,11 +382,11 @@ function analyze(x, b, model, st, allRecs, watchStart, park){
   }
   if (x._dup) pts.push(["neu", "同じ部屋が別の不動産会社からも掲載されています（実質1件）。"]);
   if (park) {
-    const pt = park.fee != null ? `駐車場：${park.avail ? park.avail + "・" : ""}月${man(park.lo)}${park.hi > park.lo ? "〜" + man(park.hi) : ""}万円（SUUMO掲載情報）。家計の計算に反映。`
-      : park.avail === "無" ? "駐車場：敷地内になし。近隣の月極を借りる前提（今と同じ料金で計算）。"
-      : park.avail === "空無" ? "駐車場：現在空きなし。空き待ちか近隣の月極（今と同じ料金で計算）。"
-      : park.txt ? `駐車場：${park.txt}（料金の記載なし。今と同じ料金で計算）` : "駐車場：情報なし（今と同じ料金で計算。要確認）";
-    pts.push([park.avail === "空無" || park.avail === "無" ? "bad" : park.fee != null ? "neu" : "neu", pt]);
+    const fee = park.fee != null ? `月${man(park.lo)}${park.hi > park.lo ? "〜" + man(park.hi) : ""}万円` : "";
+    const full = park.avail === "空無" || park.avail === "無";
+    const head = park.avail === "無" ? "敷地内になし" : park.avail === "空無" ? "現在空きなし" : park.avail === "空有" ? "空きあり" : "空き状況不明";
+    const feeTxt = park.src === "now" ? `料金${fee}（SUUMO掲載）` : park.src === "past" ? `空いた時の料金は${fee}（${md(park.seen)}時点のSUUMO掲載）` : park.src === "area" ? `料金は未掲載のため、同じエリアのマンションの中央値${fee}で計算（目安）` : "料金不明（今と同じ料金で計算）";
+    pts.push([full ? "bad" : "neu", `駐車場：${head}。${feeTxt}。${park.avail === "空無" ? "空き待ちの順番を不動産会社に確認を。" : ""}`]);
   }
   const hh = !HH || (HH.region && b.region !== HH.region) ? null : household(x, park);
   if (hh) pts.push([hh.be <= 0.015 ? "good" : hh.be >= 0.025 ? "bad" : "neu",
@@ -424,7 +424,7 @@ function household(x, park){
   return {flat: flat.diff, buyM: flat.buyM, be: hi, park: pk, parkKnown: !!(park && park.fee != null)};
 }
 // 建物の駐車場情報（SUUMO詳細ページの掲載から）
-function parkingOf(list){
+function parkingOf(list, known, areaFee){
   const real = list.filter(x => x.parking && !/^[-ー－―]$/.test(x.parking.trim()));
   const withFee = real.filter(x => x.park_min);
   const txt = (real[0] || {}).parking || "";
@@ -432,8 +432,10 @@ function parkingOf(list){
   const avail = av.includes("空有") ? "空有" : av.includes("空無") ? "空無" : av.includes("無") ? "無" : av.includes("近隣") ? "近隣" : av[0] || "";
   if (withFee.length) {
     const lo = Math.min(...withFee.map(x => x.park_min)), hi = Math.max(...withFee.map(x => x.park_max || x.park_min));
-    return {fee: lo, lo, hi, avail, txt};
+    return {fee: lo, lo, hi, avail, txt, src: "now"};
   }
+  if (known && known.lo) return {fee: known.lo, lo: known.lo, hi: known.hi, avail, txt, src: "past", seen: known.seen};
+  if (areaFee && avail !== "無") return {fee: areaFee, lo: areaFee, hi: areaFee, avail, txt, src: "area"};
   return {fee: null, avail, txt};
 }
 const man = v => (v / 1e4).toFixed(v % 1e4 ? 1 : 0);
@@ -531,6 +533,12 @@ function render(){
   }));
 
   // ---- 物件ごとの計算（相場モデル・統計・考察）----
+  // 同じエリアで分かっている駐車場料金の中央値（料金不明時の目安）
+  const areaFee = {};
+  for (const src of new Set(B.map(b => b.src))) {
+    const fs = B.filter(b => b.src === src).map(b => (data.park_fees || {})[b.name]).filter(Boolean).map(f => f.lo).sort((a, c) => a - c);
+    if (fs.length) areaFee[src] = fs[Math.floor(fs.length / 2)];
+  }
   const per = B.map((b, bi) => {
     const list = items.filter(x => x.b === bi);
     const live = new Set(list.map(x => x.id));
@@ -542,7 +550,7 @@ function render(){
     ];
     const model = buildModel(recs);
     const st = buildingStats(b, model, recs);
-    const park = parkingOf(list);
+    const park = parkingOf(list, (data.park_fees || {})[b.name], areaFee[b.src]);
     const seenU = new Set(); for (const x of list) { const k = `${parseInt(x.floor)}|${parseFloat(x.area)}`; x._dup = seenU.has(k); seenU.add(k); }
     const an = new Map(list.map(x => [x.id, analyze(x, b, model, st, recs, data.watch_start?.[b.src], park)]));
     const uniq = list.filter(x => !x._dup);
@@ -604,8 +612,9 @@ function render(){
   const icoDir = dir => dir ? `<span class="ic" title="${esc(dir)}向き"><svg viewBox="0 0 20 20" width="16" height="16"><circle cx="10" cy="10" r="9" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 3 L13 11 L10 9.5 L7 11 Z" fill="${/南/.test(dir) ? "#e08a1e" : "currentColor"}" transform="rotate(${DIRDEG[dir] ?? 0} 10 10)"/></svg>${esc(dir)}</span>` : "";
   const icoFloor = (f, mx) => f ? `<span class="ic" title="${f}階 / 最上部${mx}階付近"><svg viewBox="0 0 10 20" width="9" height="16"><rect x="1" y="1" width="8" height="18" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2.5" y="${(17 - 15 * Math.min(1, f / Math.max(mx, f))).toFixed(1)}" width="5" height="2.6" rx=".6" fill="#00965a"/></svg>${f}F</span>` : "";
   const icoPark = pk => {
-    const cls = pk.fee != null ? "ok" : pk.avail === "空無" || pk.avail === "無" ? "ng" : "na";
-    const t = pk.fee != null ? `${man(pk.lo)}万` : pk.avail === "空無" ? "空なし" : pk.avail === "無" ? "なし" : "?";
+    const cls = pk.avail === "空無" || pk.avail === "無" ? "ng" : pk.fee != null ? "ok" : "na";
+    const f = pk.fee != null ? `${man(pk.lo)}万${pk.src === "area" ? "?" : ""}` : "";
+    const t = pk.avail === "空無" ? `空なし${f ? "・空けば" + f : ""}` : pk.avail === "無" ? "なし" : f || "?";
     return `<span class="ic pk ${cls}"><b>P</b>${t}</span>`;
   };
   const icoDays = x => {
@@ -642,7 +651,7 @@ function render(){
     for (const x of uniq) { const n = dupCount[`${parseInt(x.floor)}|${parseFloat(x.area)}`]; x._dupN = n > 1 ? n : 0; }
     const rows = uniq.slice().sort((u, v) => an.get(v.id).score - an.get(u.id).score).map(x => itemHtml(b, model, an, x, st, park)).join("");
     const meta = [b.info.split("・").slice(1, 3).join("・"), model ? `相場 坪${Math.round(model.predict())}万` : null,
-      park.fee != null ? `駐車場 ${man(park.lo)}万〜` : park.avail === "空無" ? "駐車場 空無" : null].filter(Boolean).join(" ・ ");
+      park.avail === "空無" ? `駐車場 空なし${park.fee != null ? `（空けば${man(park.lo)}万${park.src === "area" ? "目安" : ""}）` : ""}` : park.fee != null ? `駐車場 ${man(park.lo)}万${park.src === "area" ? "目安" : "〜"}` : null].filter(Boolean).join(" ・ ");
     const open = nNewB > 0 || ls.get("open_" + bi) === "1";
     return `<details class="bld v-${bv.k}" id="b${bi}" data-bi="${bi}"${open ? " open" : ""}>
       <summary>

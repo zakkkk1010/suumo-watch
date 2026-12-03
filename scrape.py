@@ -324,8 +324,19 @@ def main():
         it["peer_ref"] = ({"ref": pe["median"], "n": pe["n"], "years": pe["years"],
                            "diff": round((tp - pe["median"]) / pe["median"] * 100)} if pe else None)
 
+    # 駐車場料金の記録（建物ごと。空きがない時でも、過去に載った料金を使う）
+    park_fees = prev_data.get("park_fees", {})
+    for it in found.values():
+        if it.get("park_min"):
+            nm = BUILDINGS[it["b"]]["name"]
+            cur = park_fees.get(nm, {})
+            park_fees[nm] = {"lo": min(it["park_min"], cur.get("lo", 10**9)),
+                             "hi": max(it.get("park_max") or it["park_min"], cur.get("hi", 0)),
+                             "seen": now[:10]}
+
     data = {
         "checked_at": now,
+        "park_fees": park_fees,
         "history": history,
         "bench": bench,
         "scanned": total,
