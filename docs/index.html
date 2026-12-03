@@ -263,8 +263,31 @@ function buildModel(recs){
   const fMin = Math.min(...floors), fMax = Math.max(...floors);
   const cl = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const pAt = (area, floor, t) => Math.exp(c[0] + (useT ? cT * (t || 0) : 0) + (useA ? cA * cl(area || typical, aMin, aMax) : 0) + (useF ? cF * cl(floor || midFloor, fMin, fMax) : 0));
-  return {n, annual: useT ? Math.exp(cT) - 1 : null, typical, floorPrem: useF ? Math.exp(cF) - 1 : null, recs,
+  const t5 = trend5(recs);
+  return {n, annual: t5 ? t5.rate : null, t5, typical, floorPrem: useF ? Math.exp(cF) - 1 : null, recs,
     predict: (area, floor) => pAt(area, floor, 0), predictAt: pAt};
+}
+// 過去5年の年率：直近5年の事例だけを使い、時期による重み付けなしで「時期・広さ・階」を同時に回帰
+function trend5(all){
+  const rs = all.filter(r => r.tsubo > 0 && r.area > 15 && r.date && !r.selling && yearsAgo(r.date) >= -5);
+  if (rs.length < 5) return null;
+  const ts = rs.map(r => yearsAgo(r.date)), span = Math.max(...ts) - Math.min(...ts);
+  if (span < 1.5) return null;
+  const fl = rs.map(r => r.floor || 0);
+  const useA = rs.length >= 7, useF = rs.length >= 10 && Math.max(...fl) > Math.min(...fl);
+  const feat = r => { const f = [1, yearsAgo(r.date)]; if (useA) f.push(Math.log(r.area)); if (useF) f.push(r.floor || 0); return f; };
+  const k = feat(rs[0]).length, A = Array.from({length: k}, () => Array(k + 1).fill(0));
+  for (const r of rs) { const x = feat(r), y = Math.log(r.tsubo); for (let i = 0; i < k; i++) { for (let j = 0; j < k; j++) A[i][j] += x[i] * x[j]; A[i][k] += x[i] * y; } }
+  for (let i = 0; i < k; i++) A[i][i] += 1e-9;
+  for (let i = 0; i < k; i++) {
+    let p = i; for (let r = i + 1; r < k; r++) if (Math.abs(A[r][i]) > Math.abs(A[p][i])) p = r;
+    [A[i], A[p]] = [A[p], A[i]];
+    for (let r = 0; r < k; r++) if (r !== i) { const f = A[r][i] / A[i][i]; for (let c = i; c <= k; c++) A[r][c] -= f * A[i][c]; }
+  }
+  const b = A[1][k] / A[1][1];
+  const rate = Math.max(-0.15, Math.min(0.2, Math.exp(b) - 1));
+  const first = rs.reduce((m, r) => r.date < m ? r.date : m, "9999");
+  return {rate, n: rs.length, from: first.slice(0, 7).replace("-", "/"), years: span};
 }
 // マンションレビューの「売出し履歴」表（コピーしたテキスト）を読み取る
 function parseMR(text){
@@ -311,7 +334,7 @@ function assetBuilding(b, model, recs, list, peer){
   note.walk = near == null ? "不明" : `徒歩${near}分（${st.find(x => x.w === near).n}）`;
   f.access = a.T ? cl01(1 - (a.T - 6) / 20) : .5; note.access = a.T ? `ターミナルまで約${a.T}分` : "不明";
   f.lines = a.lines ? cl01((a.lines - 1) / 2) : .5; note.lines = a.lines ? `${a.lines}路線` : "不明";
-  if (model && model.annual != null) { f.trend = cl01((model.annual + 0.02) / 0.08); note.trend = `年${model.annual >= 0 ? "+" : ""}${(model.annual * 100).toFixed(1)}%`; }
+  if (model && model.annual != null) { f.trend = cl01((model.annual + 0.02) / 0.08); note.trend = `過去5年 年${model.annual >= 0 ? "+" : ""}${(model.annual * 100).toFixed(1)}%（${model.t5.n}件）`; }
   else { f.trend = .5; note.trend = "データ不足（中立）"; }
   const ts = model ? model.predict() : median([...recs.filter(r => !r.selling).map(r => r.tsubo), ...list.map(x => x.tsubo).filter(Boolean)]);
   if (ts && peer && peer.median) { const r = ts / peer.median; f.pop = cl01((r - 0.8) / 0.5);
@@ -774,7 +797,8 @@ function render(){
           return esc(`${r.floor}階 ${r.area}㎡ ${r.dir ? r.dir + "向き " : ""}${yen(r.price)}${d != null ? `（相場${sign(d)}%）` : ""}`);
         }).join(" ／ ")}</div>` : ""}
         ${rows}
-        ${recs.length ? `<details class="mr"><summary>相場データ（事例${recs.length}件${model && model.annual != null ? `・年${sign((model.annual * 100).toFixed(1))}%` : ""}）</summary>
+        ${model && model.t5 ? `<div class="hint">売値推移：過去5年（${model.t5.from}〜、${model.t5.n}件）の売り出し価格から、広さ・階の差を補正して年${sign((model.t5.rate * 100).toFixed(1))}%。</div>` : ""}
+        ${recs.length ? `<details class="mr"><summary>相場データ（事例${recs.length}件${model && model.annual != null ? `・過去5年 年${sign((model.annual * 100).toFixed(1))}%` : ""}）</summary>
           <div class="scroll"><table class="rec"><tr><th>売出開始</th><th>階</th><th>面積</th><th>向き</th><th>価格</th><th>坪単価</th></tr>${
             recs.slice().sort((a, c) => c.date.localeCompare(a.date)).map(r => `<tr${r.selling ? ' class="sell"' : ''}><td>${esc(r.date.slice(0, 7).replace("-", "/"))}${r.selling ? " 販売中" : ""}</td><td>${esc(r.floor || "")}</td><td>${esc(r.area)}</td><td>${esc(r.dir || "")}</td><td>${r.price ? esc(r.price.toLocaleString()) : "-"}</td><td>${esc(Math.round(r.tsubo))}</td></tr>`).join("")
           }</table></div><div class="hint">マンションレビューの売出し履歴＋このプログラムの記録から、時期・広さ・階を補正して推定（売出価格ベース）。</div></details>` : `<div class="hint">相場データ未登録（マンションレビューの表を送ると判定できます）</div>`}
