@@ -40,7 +40,7 @@ main{max-width:860px;margin:0 auto;padding:12px 14px 40px}
 .reg:first-child{margin-top:4px}
 .ts{font-size:14px;margin:2px 0}
 .jd{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:99px;margin-left:4px;color:#fff}
-.jd.cheap{background:#1a8f4c}.jd.fair{background:#7d877f}.jd.high{background:#d0452b}
+.jd.cheap{background:#1a8f4c}.jd.cheap2{background:#5aa978}.jd.high2{background:#e07a5f}.jd.fair{background:#7d877f}.jd.high{background:#d0452b}
 .mr{margin:0 0 8px;font-size:13px;color:var(--sub)}
 .mr summary{cursor:pointer;padding:4px 0}
 .mrrow{display:flex;align-items:center;gap:6px;margin-top:6px}
@@ -60,6 +60,24 @@ table.rec th:first-child,table.rec td:first-child{text-align:left}
 #gate{display:flex;gap:8px;margin:4px 0 16px}#gate[hidden]{display:none}
 #gate input{flex:1;font:16px inherit;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
 #gate button{min-height:48px;padding:0 20px;border:0;border-radius:10px;background:var(--acc);color:#fff;font:700 16px inherit}
+.picks{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin-bottom:14px}
+.picks h3{margin:0 0 6px;font-size:16px}
+.pick{display:block;padding:8px 0;border-top:1px solid var(--line);color:inherit;text-decoration:none;font-size:14px}
+.pick:first-of-type{border-top:0}
+.why{display:block;font-size:12px;color:var(--sub);margin-top:2px}
+.vb{display:inline-block;font-size:12px;font-weight:700;padding:2px 9px;border-radius:99px;color:#fff;margin-right:6px}
+.bv{font-size:13px;font-weight:700;padding:6px 10px;border-radius:10px;margin:4px 0 8px;color:#fff}
+.v-go{background:#d0452b}.v-maybe{background:#e08a1e}.v-wait{background:#7d877f}.v-skip{background:#9aa29b}.v-hold{background:#b7bdb8}
+.itw{border-top:1px solid var(--line)}
+.itw .it{border-top:0}
+.ana{padding:0 0 10px}
+.ana ul{margin:6px 0 0;padding-left:0;list-style:none;font-size:13px;line-height:1.5}
+.ana li{padding:3px 0 3px 18px;position:relative}
+.ana li::before{content:"・";position:absolute;left:4px;color:var(--sub)}
+.ana li.good::before{content:"◎";color:#1a8f4c;left:0}
+.ana li.bad::before{content:"△";color:#d0452b;left:0}
+tr.sell td{color:var(--acc);font-weight:600}
+.off{font-size:13px;background:var(--bg);border:1px dashed var(--line);border-radius:10px;padding:6px 10px;margin:0 0 8px}
 .foot{font-size:12px;color:var(--sub);text-align:center;margin-top:16px}
 .foot button{font:inherit;color:var(--sub);background:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin-top:6px}
 </style>
@@ -96,7 +114,7 @@ const todayMs = () => { const t = new Date(); return new Date(t.getFullYear(), t
 const yearsAgo = ymd => { const [y, m, d] = ymd.slice(0, 10).split("-").map(Number); return (new Date(y, m - 1, d).getTime() - todayMs()) / (365.25 * 864e5); };
 // 事例から「今日時点」の坪単価を推定（直近ほど重く：半減期2年、時期・広さ・階で補正）
 function buildModel(recs){
-  recs = recs.filter(r => r.tsubo > 0 && r.area > 15 && r.date);
+  recs = recs.filter(r => r.tsubo > 0 && r.area > 15 && r.date && !r.selling);
   const n = recs.length;
   if (n < 3) return null;
   const floors = recs.map(r => r.floor || 0);
@@ -121,8 +139,9 @@ function buildModel(recs){
   if (useF) cF = c[ci++];
   const typical = recs.reduce((s, r) => s + r.area, 0) / n;
   const midFloor = floors.slice().sort((a, b) => a - b)[Math.floor(n / 2)];
-  return {n, annual: useT ? Math.exp(cT) - 1 : null, typical,
-    predict: (area, floor) => Math.exp(c[0] + (useA ? cA * (area || typical) : 0) + (useF ? cF * (floor || midFloor) : 0))};
+  const pAt = (area, floor, t) => Math.exp(c[0] + (useT ? cT * (t || 0) : 0) + (useA ? cA * (area || typical) : 0) + (useF ? cF * (floor || midFloor) : 0));
+  return {n, annual: useT ? Math.exp(cT) - 1 : null, typical, floorPrem: useF ? Math.exp(cF) - 1 : null, recs,
+    predict: (area, floor) => pAt(area, floor, 0), predictAt: pAt};
 }
 // マンションレビューの「売出し履歴」表（コピーしたテキスト）を読み取る
 function parseMR(text){
@@ -151,7 +170,90 @@ function parseMR(text){
   return out.filter(r => r.price > 0 && !r.selling);
 }
 const localRecs = name => { try { return JSON.parse(ls.get("mrrec_" + name) || "[]"); } catch(e) { return []; } };
-const JCLS = {割安: "cheap", 適正: "fair", 割高: "high"};
+// ===== 物件ごとの考察 =====
+const DIRS_GOOD = ["南", "南東", "南西"];
+const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 864e5);
+const median = xs => { const s = xs.slice().sort((a, b) => a - b); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
+const yen = m => m >= 10000 ? `${Math.floor(m / 10000)}億${m % 10000 ? (m % 10000).toLocaleString() + "万" : ""}円` : `${m.toLocaleString()}万円`;
+
+function buildingStats(b, model, allRecs){
+  const done = allRecs.filter(r => !r.selling && r.date);
+  const maxFloor = Math.max(0, ...allRecs.map(r => r.floor || 0));
+  const units = parseInt((b.info.match(/(\d+)戸/) || [])[1]) || null;
+  const recent = done.filter(r => yearsAgo(r.date) > -3);
+  const perYear = recent.length / 3;
+  const dirRes = {};
+  if (model) for (const r of model.recs) {
+    if (!r.dir) continue;
+    const res = Math.log(r.tsubo / model.predictAt(r.area, r.floor, yearsAgo(r.date)));
+    (dirRes[r.dir] = dirRes[r.dir] || []).push(res);
+  }
+  const dirPrem = {};
+  for (const [d, xs] of Object.entries(dirRes)) if (xs.length >= 5) dirPrem[d] = {prem: Math.exp(xs.reduce((s, v) => s + v, 0) / xs.length) - 1, n: xs.length};
+  return {maxFloor, units, perYear, turnover: units ? perYear / units : null, dirPrem, done};
+}
+
+function analyze(x, b, model, st, allRecs, watchStart){
+  const pts = []; let score = 0, conf = !!model;
+  const area = parseFloat(x.area), floor = parseInt(x.floor) || 0, dir = x.dir || "";
+  // 価格
+  let diff = null;
+  if (model && x.tsubo) {
+    const est = model.predict(area, floor); diff = (x.tsubo - est) / est * 100;
+    score += diff <= -8 ? 3 : diff <= -5 ? 2 : diff <= -3 ? 1 : diff < 3 ? 0 : diff < 8 ? -1 : -2;
+    pts.push([diff <= -3 ? "good" : diff >= 3 ? "bad" : "neu",
+      `価格：同じ広さ・階・今の時期で補正した相場（坪${Math.round(est)}万円）より${Math.abs(Math.round(diff))}%${diff < 0 ? "安い" : "高い"}。` +
+      (diff <= -8 ? "明確に割安。" : diff <= -3 ? "やや割安。" : diff < 3 ? "ほぼ相場どおり。" : diff < 8 ? "やや強気の値付け。" : "割高、値下げ待ちが妥当。")]);
+  } else if (x.peer_ref) {
+    pts.push(["neu", `価格：このマンションの相場データが未登録のため判定保留（参考：近隣の築年が近い物件より${x.peer_ref.diff > 0 ? "+" : ""}${x.peer_ref.diff}%）。`]);
+  }
+  // 向き
+  if (dir) {
+    const p = st.dirPrem[dir];
+    if (p) pts.push([p.prem >= 0.02 ? "good" : p.prem <= -0.02 ? "bad" : "neu", Math.abs(p.prem) < 0.02 ? `向き：${dir}向き。このマンションでは向きによる価格差はほぼなし（${p.n}件で確認）。${DIRS_GOOD.includes(dir) ? "日当たり面の安心感はある。" : ""}` : `向き：${dir}向き。このマンションでは${dir}向きは他より平均${p.prem >= 0 ? "+" : ""}${(p.prem * 100).toFixed(0)}%で売り出されている（${p.n}件）。`]);
+    if (DIRS_GOOD.includes(dir)) { score += 1; if (!p) pts.push(["good", `向き：${dir}向き。日当たりが良く、売るときにも買い手がつきやすい。`]); }
+    else if (/北/.test(dir)) { score -= 1; if (!p) pts.push(["bad", `向き：${dir}向き。日当たり面で売却時に不利になりやすい。値段が安ければ割り切りも。`]); }
+    else if (!p) pts.push(["neu", `向き：${dir}向き。朝日（東）・西日（西）は好みが分かれる。`]);
+  }
+  // 階
+  if (floor && st.maxFloor >= 5) {
+    const r = floor / st.maxFloor;
+    const fp = model && model.floorPrem != null ? `（このマンションは1階上がるごとに約${(model.floorPrem * 100).toFixed(1)}%高くなる傾向）` : "";
+    if (r >= 0.7) { score += 1; pts.push(["good", `階：${floor}階（最上部${st.maxFloor}階付近の上位層）。眺望・資産性で有利${fp}。`]); }
+    else if (floor <= 3) { score -= 1; pts.push(["bad", `階：${floor}階の低層。眺望・日照で不利になりやすい${fp}。`]); }
+    else pts.push(["neu", `階：${floor}階（${st.maxFloor}階付近まである建物の中層）${fp}。`]);
+  }
+  // 売れやすさ（同じくらいの広さ）
+  if (area) {
+    const sim = st.done.filter(r => Math.abs(r.area - area) <= 8 && r.end && yearsAgo(r.date) > -4);
+    const d = median(sim.map(r => daysBetween(r.date, r.end)));
+    if (sim.length >= 3) pts.push([d <= 45 ? "good" : d >= 120 ? "bad" : "neu", `売れやすさ：同じくらいの広さ（${Math.round(area)}㎡前後）は直近4年で${sim.length}件、掲載期間の中央値${d}日。${d <= 45 ? "回転が速く、売るときも安心。" : d >= 120 ? "売れるまで時間がかかりがち。" : "標準的。"}`]);
+  }
+  // 同じ部屋の過去
+  const same = st.done.filter(r => r.floor === floor && Math.abs(r.area - area) < 0.1).sort((a, c) => c.date.localeCompare(a.date));
+  if (same.length && x.tsubo) {
+    const s = same[0], ch = Math.round(((parseFloat(x.tsubo) * area / TSUBO) - s.price) / s.price * 100);
+    pts.push([ch >= 15 && yearsAgo(s.date) > -2 ? "bad" : "neu", `同じ部屋の履歴：${s.date.slice(0, 7).replace("-", "/")}に${yen(s.price)}で売り出し → 今回${ch >= 0 ? "+" : ""}${ch}%。` +
+      (ch >= 15 && yearsAgo(s.date) > -2 ? "短期間で大きく上乗せ（転売の可能性）、交渉材料に。" : same.length > 1 ? `過去${same.length}回売りに出た部屋。` : "")]);
+  }
+  // 掲載状況・値下げ
+  const sell = allRecs.find(r => r.selling && r.floor === floor && Math.abs(r.area - area) < 0.1);
+  const startD = sell ? sell.date : x.first_seen && !x.initial && x.first_seen > (watchStart || "") ? x.first_seen.slice(0, 10) : null;
+  if (startD) {
+    const days = daysBetween(startD, new Date().toISOString().slice(0, 10));
+    const cut = sell && sell.first_price && sell.first_price > sell.price ? sell.first_price - sell.price : 0;
+    const nego = days >= 60 || cut > 0;
+    if (nego) score += 1;
+    pts.push([nego ? "good" : "neu", `掲載状況：売り出しから${days}日${cut ? `・値下げ${sell.changes}回（${yen(sell.first_price)}→${yen(sell.price)}）` : ""}。` +
+      (nego ? "売主が値下げに応じる余地あり。" : days <= 14 ? "出たばかり。良い部屋なら早く決まることも。" : "")]);
+    const relist = st.done.find(r => r.floor === floor && Math.abs(r.area - area) < 0.1 && r.end && daysBetween(r.end, startD) >= 0 && daysBetween(r.end, startD) <= 30);
+    if (relist) { score += 1; for (let i = pts.length - 1; i >= 0; i--) if (pts[i][1].startsWith("同じ部屋の履歴") && pts[i][1].includes("+0%")) pts.splice(i, 1); pts.push(["good", `再掲載：${relist.end.slice(5).replace("-", "/")}まで${yen(relist.price)}で${daysBetween(relist.date, relist.end)}日売れず、いったん取り下げて再び売り出し。交渉余地が大きい。`]); }
+  }
+  const verdict = !conf ? {k: "hold", t: "判定保留"} : score >= 4 && diff <= -3 ? {k: "go", t: "有力候補"} : score >= 2 ? {k: "maybe", t: "検討の価値あり"} : score >= 0 ? {k: "wait", t: "様子見"} : {k: "skip", t: "見送り"};
+  return {score, verdict, pts, diff};
+}
+const VCLS = {go: "v-go", maybe: "v-maybe", wait: "v-wait", skip: "v-skip", hold: "v-hold"};
+const JCLS = {割安: "cheap", やや割安: "cheap2", 適正: "fair", やや割高: "high2", 割高: "high"};
 function verdict(x, mr, model){
   let j = null;
   if (mr) {
@@ -160,7 +262,7 @@ function verdict(x, mr, model){
   } else if (model) {
     const est = model.predict(parseFloat(x.area), parseInt(x.floor) || 0);
     const diff = Math.round((x.tsubo - est) / est * 100);
-    j = {label: diff <= -8 ? "割安" : diff >= 8 ? "割高" : "適正", diff, basis: `推定相場 坪${Math.round(est)}万円（同じマンションの事例${model.n}件・時期と広さで補正）`};
+    j = {label: diff <= -8 ? "割安" : diff <= -4 ? "やや割安" : diff >= 8 ? "割高" : diff >= 4 ? "やや割高" : "適正", diff, basis: `推定相場 坪${Math.round(est)}万円（同じマンションの事例${model.n}件・時期と広さで補正）`};
   } else if (x.judge) {
     j = {label: x.judge.label, diff: x.judge.diff, basis: `${x.judge.basis} 坪${Math.round(x.judge.ref)}万円・${x.judge.n}件`};
   }
@@ -241,42 +343,79 @@ function render(){
     view = btn.dataset.r; ls.set("view", view); render();
   }));
 
-  let lastRegion = "";
-  $("#list").innerHTML = B.map((b, bi) => {
-    const r = b.region || "その他";
-    if (view !== "すべて" && r !== view) return "";
-    const head = r !== lastRegion ? `<h3 class="reg">${esc(r)}</h3>` : "";
-    lastRegion = r;
+  // ---- 物件ごとの計算（相場モデル・統計・考察）----
+  const per = B.map((b, bi) => {
     const list = items.filter(x => x.b === bi);
-    const mr = mrRef(b.name);
     const live = new Set(list.map(x => x.id));
     const recs = [
-      ...((manual[b.name] || {}).records || []).map(r => ({date: r.start, end: r.end, floor: r.floor, area: r.area, price: r.price, layout: r.layout, tsubo: r.price / (r.area / TSUBO), src: "MR"})),
+      ...((manual[b.name] || {}).records || []).map(r => ({date: r.start, end: r.end, floor: r.floor, area: r.area, price: r.price, layout: r.layout, dir: r.dir,
+        selling: !!r.selling, first_price: r.first_price, changes: r.changes, tsubo: r.price / (r.area / TSUBO), src: "MR"})),
       ...Object.entries(data.history || {}).filter(([id, hh]) => hh.b === bi && !live.has(id))
         .map(([id, hh]) => ({date: hh.seen, floor: parseInt(hh.floor) || 0, area: parseFloat(hh.area), tsubo: hh.tsubo, src: "SUUMO"})),
     ];
     const model = buildModel(recs);
+    const st = buildingStats(b, model, recs);
+    const an = new Map(list.map(x => [x.id, analyze(x, b, model, st, recs, data.watch_start?.[b.src])]));
+    const ks = list.map(x => an.get(x.id).verdict.k);
+    const offSuumo = recs.filter(r => r.selling && !list.some(x => parseInt(x.floor) === r.floor && Math.abs(parseFloat(x.area) - r.area) < 0.1));
+    let bv;
+    if (!model) bv = {k: "hold", t: list.length ? "相場データ未登録のため判定保留" : "売出しなし・相場データ未登録"};
+    else if (!list.length) bv = {k: "wait", t: "売出しなし：待ち。出たらNEWでお知らせ"};
+    else if (ks.includes("go")) bv = {k: "go", t: "動く価値あり：有力な物件が出ています"};
+    else if (ks.includes("maybe")) bv = {k: "maybe", t: "条件次第で検討：決め手は弱いが候補はあり"};
+    else bv = {k: "wait", t: "待ちでOK：今出ている物件は相場並み〜割高"};
+    if (model && !["go"].includes(bv.k) && offSuumo.some(r => (r.tsubo - model.predict(r.area, r.floor)) / model.predict(r.area, r.floor) <= -0.08))
+      bv = {k: "maybe", t: "要チェック：SUUMO以外で割安な販売中の部屋あり（下記）"};
+    return {b, bi, list, recs, model, st, an, bv, offSuumo};
+  });
+
+  // ---- 今の注目物件 ----
+  const picks = per.filter(p => view === "すべて" || (p.b.region || "その他") === view)
+    .flatMap(p => p.list.map(x => ({p, x, a: p.an.get(x.id)})))
+    .filter(o => ["go", "maybe"].includes(o.a.verdict.k))
+    .sort((u, v) => v.a.score - u.a.score || (u.a.diff ?? 0) - (v.a.diff ?? 0));
+  const pickHtml = `<section class="picks"><h3>いまの判断</h3>${picks.length ? picks.map(o => `
+    <a class="pick" href="#b${o.p.bi}"><span class="vb ${VCLS[o.a.verdict.k]}">${esc(o.a.verdict.t)}</span>
+      <b>${esc(o.p.b.name)}</b> ${esc(o.x.floor ? o.x.floor + "階" : "")} ${esc(o.x.layout)} ${esc(o.x.price)}
+      <span class="why">${esc((o.a.pts.find(t => t[0] === "good") || o.a.pts[0] || ["", ""])[1])}</span></a>`).join("")
+    : `<div class="none">いま強く推せる物件はありません。待ちで大丈夫です。</div>`}</section>`;
+
+  let lastRegion = "";
+  $("#list").innerHTML = pickHtml + per.map(({b, bi, list, recs, model, an, bv, offSuumo}) => {
+    const r = b.region || "その他";
+    if (view !== "すべて" && r !== view) return "";
+    const head = r !== lastRegion ? `<h3 class="reg">${esc(r)}</h3>` : "";
+    lastRegion = r;
+    const mr = null;
     const bn = list.filter(x => x.isNew).length;
-    const rows = list.map(x => {
+    const rows = list.slice().sort((u, v) => an.get(v.id).score - an.get(u.id).score).map(x => {
+      const A = an.get(x.id);
       const off = b.dir && x.dir && !x.dir.includes(b.dir);
       const badges = (x.isNew ? '<span class="badge">NEW</span>' : '')
         + (x.dir ? `<span class="badge ${b.dir ? (off ? 'gray' : 'dir') : 'gray'}">${esc(x.dir)}向き</span>` : '');
       const href = /^https:\/\//.test(x.url) ? x.url : "#";
-      return `<a class="it${off ? ' off' : ''}" href="${esc(href)}" target="_blank" rel="noopener">
+      return `<div class="itw"><a class="it${off ? ' off' : ''}" href="${esc(href)}" target="_blank" rel="noopener">
         ${x.img && /^https:\/\//.test(x.img) ? `<img src="${esc(x.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ph'}))">` : '<div class="ph"></div>'}
         <div><div class="pr">${badges}${esc(x.price)}</div>
         <div class="meta">${esc([x.layout, x.area, x.floor && x.floor + "階"].filter(Boolean).join(" / "))}</div>
         ${x.tsubo ? verdict(x, mr, model) : ''}
         <div class="meta"><b>${x.initial || x.first_seen <= (data.watch_start?.[b.src] || "") ? `掲載 ${esc(md(x.first_seen.slice(0,10)))}より前から` : `掲載 ${esc(fmt(x.first_seen))}頃（${esc(ago(x.first_seen.slice(0,10)))}）`}</b></div>
-        ${x.posted ? `<div class="meta">SUUMO情報更新 ${esc(md(x.posted))}</div>` : ''}</div></a>`;
+        ${x.posted ? `<div class="meta">SUUMO情報更新 ${esc(md(x.posted))}</div>` : ''}</div></a>
+        <div class="ana"><span class="vb ${VCLS[A.verdict.k]}">${esc(A.verdict.t)}</span>
+          <ul>${A.pts.map(([k, t]) => `<li class="${k}">${esc(t)}</li>`).join("")}</ul></div></div>`;
     }).join("");
-    return head + `<section class="bld${bn ? ' hasnew' : ''}">
+    return head + `<section class="bld${bn ? ' hasnew' : ''}" id="b${bi}">
       <div class="bh"><h2>${esc(b.name)}</h2><span class="cnt">${list.length ? `売出し ${list.length}件` : ''}${bn ? ` ・ 新着 ${bn}` : ''}</span></div>
       <div class="bm">${esc(b.info)}</div>
+      <div class="bv ${VCLS[bv.k]}">${esc(bv.t)}</div>
+      ${offSuumo.length ? `<div class="off">SUUMO以外で販売中（マンションレビュー上）：${offSuumo.map(r => {
+        const d = model ? Math.round((r.tsubo - model.predict(r.area, r.floor)) / model.predict(r.area, r.floor) * 100) : null;
+        return esc(`${r.floor}階 ${r.area}㎡ ${r.dir ? r.dir + "向き " : ""}${yen(r.price)}${d != null ? `（相場比${d > 0 ? "+" : ""}${d}%）` : ""}`);
+      }).join(" ／ ")}</div>` : ''}
       ${recs.length ? `<details class="mr"><summary>${model ? `推定相場 坪<b>${esc(Math.round(model.predict()))}万円</b>（${esc(Math.round(model.typical))}㎡・中層・今日時点）・事例${esc(model.n)}件${model.annual != null ? `・年${model.annual >= 0 ? '+' : ''}${esc((model.annual * 100).toFixed(1))}%` : ''}` : `過去の事例 ${esc(recs.length)}件`}</summary>
-        <div class="scroll"><table class="rec"><tr><th>売出開始</th><th>階</th><th>面積</th><th>価格</th><th>坪単価</th></tr>${
-          recs.slice().sort((a, c) => c.date.localeCompare(a.date)).map(r => `<tr><td>${esc(r.date.slice(0, 7).replace("-", "/"))}</td><td>${esc(r.floor || "")}</td><td>${esc(r.area)}</td><td>${r.price ? esc(r.price.toLocaleString()) : "-"}</td><td>${esc(Math.round(r.tsubo))}</td></tr>`).join("")
-        }</table></div><div class="hint">事例：マンションレビューの売出し履歴＋このプログラムの記録。直近ほど重く扱い、時期・広さの差を補正して今日の相場を推定しています。売出価格ベースで、成約価格ではありません。</div></details>` : '<div class="none">相場データ未登録</div>'}
+        <div class="scroll"><table class="rec"><tr><th>売出開始</th><th>階</th><th>面積</th><th>向き</th><th>価格</th><th>坪単価</th></tr>${
+          recs.slice().sort((a, c) => c.date.localeCompare(a.date)).map(r => `<tr${r.selling ? ' class="sell"' : ''}><td>${esc(r.date.slice(0, 7).replace("-", "/"))}${r.selling ? " 販売中" : ""}</td><td>${esc(r.floor || "")}</td><td>${esc(r.area)}</td><td>${esc(r.dir || "")}</td><td>${r.price ? esc(r.price.toLocaleString()) : "-"}</td><td>${esc(Math.round(r.tsubo))}</td></tr>`).join("")
+        }</table></div><div class="hint">事例：マンションレビューの売出し履歴＋このプログラムの記録。直近ほど重く扱い、時期・広さ・階の差を補正して今日の相場を推定しています。売出価格ベースで、成約価格ではありません。</div></details>` : '<div class="none">相場データ未登録</div>'}
       ${rows || '<div class="none">現在SUUMOに売出しなし</div>'}</section>`;
   }).join("");
 }
