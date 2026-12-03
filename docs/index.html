@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ウォッチ">
+<title>ウォッチ</title>
+<style>
+:root{--bg:#f5f6f4;--card:#fff;--ink:#181b19;--sub:#68716a;--line:#dde2dc;--acc:#00965a;--new:#ff5a1f;--dim:#a8b0a9}
+@media(prefers-color-scheme:dark){:root{--bg:#111412;--card:#1b1f1c;--ink:#eef1ee;--sub:#9aa59b;--line:#2d332e;--dim:#5d665f}}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif}
+header{background:var(--acc);color:#fff;padding:calc(env(safe-area-inset-top) + 16px) 16px 16px}
+header h1{margin:0;font-size:21px}
+#summary{margin-top:6px;font-size:17px;font-weight:700}
+#sub{font-size:13px;opacity:.85;white-space:pre-wrap}
+main{max-width:860px;margin:0 auto;padding:12px 14px 40px}
+.bld{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+.bld.hasnew{border:2px solid var(--new)}
+.bh{display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap}
+.bh h2{margin:0;font-size:18px}
+.cnt{font-size:13px;color:var(--sub);white-space:nowrap}
+.bm{font-size:12px;color:var(--sub);margin:2px 0 8px}
+.none{font-size:14px;color:var(--dim);padding:6px 0 2px}
+.it{display:grid;grid-template-columns:96px 1fr;gap:10px;padding:10px 0;border-top:1px solid var(--line);text-decoration:none;color:inherit}
+.it img,.it .ph{width:96px;height:72px;object-fit:cover;border-radius:8px;background:var(--line)}
+.it.off{opacity:.45}
+.pr{font-size:18px;font-weight:800}
+.badge{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px;margin-right:6px;vertical-align:2px;color:#fff;background:var(--new)}
+.badge.dir{background:var(--acc)}
+.badge.gray{background:var(--dim)}
+.meta{font-size:13px;color:var(--sub)}
+#tabs{display:flex;gap:8px;overflow-x:auto;padding:2px 0 12px;position:sticky;top:0;background:var(--bg);z-index:2}
+.tab{flex:none;min-height:40px;padding:0 16px;border:1px solid var(--line);border-radius:99px;background:var(--card);color:var(--ink);font:600 15px/1 inherit;cursor:pointer}
+.tab.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.dot{display:inline-block;min-width:18px;margin-left:6px;padding:2px 5px;border-radius:99px;background:var(--new);color:#fff;font-size:11px}
+.reg{margin:18px 2px 8px;font-size:15px;color:var(--sub)}
+.reg:first-child{margin-top:4px}
+.ts{font-size:14px;margin:2px 0}
+.jd{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:99px;margin-left:4px;color:#fff}
+.jd.cheap{background:#1a8f4c}.jd.fair{background:#7d877f}.jd.high{background:#d0452b}
+.mr{margin:0 0 8px;font-size:13px;color:var(--sub)}
+.mr summary{cursor:pointer;padding:4px 0}
+.mrrow{display:flex;align-items:center;gap:6px;margin-top:6px}
+.mrrow input{width:110px;font:16px inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.mrsave{min-height:40px;padding:0 14px;border:0;border-radius:8px;background:var(--acc);color:#fff;font:600 14px inherit}
+.hint{font-size:12px;margin-top:4px}
+.ref{font-size:12px;color:var(--dim)}
+.jd.none{background:transparent;color:var(--dim);border:1px solid var(--line)}
+.scroll{overflow-x:auto;margin-top:6px}
+table.rec{border-collapse:collapse;font-size:12px;width:100%}
+table.rec th,table.rec td{padding:3px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+table.rec th:first-child,table.rec td:first-child{text-align:left}
+.paste{margin-top:10px;font-size:13px}
+.paste textarea{width:100%;min-height:70px;margin-top:4px;font:14px/1.4 inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+.mrimp,.mrclr{min-height:40px;padding:0 14px;border:0;border-radius:8px;background:var(--acc);color:#fff;font:600 14px inherit}
+.mrclr{background:var(--dim)}
+#gate{display:flex;gap:8px;margin:4px 0 16px}#gate[hidden]{display:none}
+#gate input{flex:1;font:16px inherit;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+#gate button{min-height:48px;padding:0 20px;border:0;border-radius:10px;background:var(--acc);color:#fff;font:700 16px inherit}
+.foot{font-size:12px;color:var(--sub);text-align:center;margin-top:16px}
+.foot button{font:inherit;color:var(--sub);background:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin-top:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>ウォッチ</h1>
+  <div id="summary">読み込み中…</div>
+  <div id="sub"></div>
+</header>
+<main>
+  <form id="gate" hidden><input id="pass" type="password" autocomplete="current-password" placeholder="合言葉"><button>開く</button></form>
+  <nav id="tabs"></nav>
+  <div id="list"></div>
+  <div class="foot">1時間ごとに自動チェックしています。<br><button id="reset">NEWの基準をリセット</button></div>
+</main>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ls = {
+  get(k){ try { return localStorage.getItem("hw_" + k); } catch(e) { return null; } },
+  set(k, v){ try { localStorage.setItem("hw_" + k, v); } catch(e) {} }
+};
+const fmt = iso => { const d = new Date(iso); return `${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,"0")}`; };
+const md = ymd => { const [y, m, d] = ymd.split("-").map(Number); return `${y}/${m}/${d}`; };
+const ago = ymd => {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const t = new Date(); const days = Math.round((new Date(t.getFullYear(), t.getMonth(), t.getDate()) - new Date(y, m - 1, d)) / 864e5);
+  return days <= 0 ? "今日" : `${days}日前`;
+};
+const TSUBO = 3.30578;
+const todayMs = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime(); };
+const yearsAgo = ymd => { const [y, m, d] = ymd.slice(0, 10).split("-").map(Number); return (new Date(y, m - 1, d).getTime() - todayMs()) / (365.25 * 864e5); };
+// 事例から「今日時点」の坪単価を推定（直近ほど重く：半減期2年、時期・広さ・階で補正）
+function buildModel(recs){
+  recs = recs.filter(r => r.tsubo > 0 && r.area > 15 && r.date);
+  const n = recs.length;
+  if (n < 3) return null;
+  const floors = recs.map(r => r.floor || 0);
+  const useT = n >= 4, useA = n >= 6, useF = n >= 10 && Math.max(...floors) > Math.min(...floors);
+  const feat = r => { const t = yearsAgo(r.date); const f = [1]; if (useT) f.push(t); if (useA) f.push(r.area); if (useF) f.push(r.floor || 0); return f; };
+  const k = feat(recs[0]).length;
+  const A = Array.from({length: k}, () => Array(k + 1).fill(0));
+  for (const r of recs) {
+    const x = feat(r), y = Math.log(r.tsubo), w = Math.pow(0.5, -yearsAgo(r.date) / 2);
+    for (let i = 0; i < k; i++) { for (let j = 0; j < k; j++) A[i][j] += w * x[i] * x[j]; A[i][k] += w * x[i] * y; }
+  }
+  for (let i = 0; i < k; i++) A[i][i] += 1e-6;
+  for (let i = 0; i < k; i++) {               // ガウスの消去法
+    let p = i; for (let r = i + 1; r < k; r++) if (Math.abs(A[r][i]) > Math.abs(A[p][i])) p = r;
+    [A[i], A[p]] = [A[p], A[i]];
+    for (let r = 0; r < k; r++) if (r !== i) { const f = A[r][i] / A[i][i]; for (let c = i; c <= k; c++) A[r][c] -= f * A[i][c]; }
+  }
+  const c = A.map((row, i) => row[k] / row[i]);
+  let ci = 1, cT = 0, cA = 0, cF = 0;
+  if (useT) cT = Math.max(Math.log(0.9), Math.min(Math.log(1.15), c[ci++]));
+  if (useA) cA = c[ci++];
+  if (useF) cF = c[ci++];
+  const typical = recs.reduce((s, r) => s + r.area, 0) / n;
+  const midFloor = floors.slice().sort((a, b) => a - b)[Math.floor(n / 2)];
+  return {n, annual: useT ? Math.exp(cT) - 1 : null, typical,
+    predict: (area, floor) => Math.exp(c[0] + (useA ? cA * (area || typical) : 0) + (useF ? cF * (floor || midFloor) : 0))};
+}
+// マンションレビューの「売出し履歴」表（コピーしたテキスト）を読み取る
+function parseMR(text){
+  const L = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const isDate = s => /^\d{4}年\d{1,2}月\d{1,2}日$/.test(s);
+  const ymd = s => { const m = s.match(/(\d{4})年(\d{1,2})月(\d{1,2})日/); return m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}` : ""; };
+  const man = s => { s = s.replace(/,/g, ""); const o = s.match(/(\d+(?:\.\d+)?)億/), m = s.match(/(\d+(?:\.\d+)?)万/); return (o ? +o[1] * 10000 : 0) + (m ? +m[1] : 0); };
+  const out = [];
+  for (let i = 0; i < L.length; i++) {
+    if (L[i] === "平均") break;
+    const fa = L[i].match(/^(\d+)階\s*([\d.]+)\s*(?:㎡|m2|m²)/);
+    if (!fa) continue;
+    const start = isDate(L[i - 2] || "") && isDate(L[i - 1] || "") ? L[i - 2] : L[i - 1];
+    if (!isDate(start || "")) continue;
+    const price = man(L[i + 1] || "");
+    const endLine = L[i + 2] || "", status = L[i + 3] || "";
+    let j = i + 2, layout = "", dir = "";
+    while (j < L.length && !/^\d+階\s/.test(L[j]) && L[j] !== "平均") {
+      if (!layout && /^\d?S?L?D?K$|^\d+S?LDK$|^\d+R$|^\d+DK$/.test(L[j])) layout = L[j];
+      if (!dir && /^(北東|北西|南東|南西|東|西|南|北)$/.test(L[j])) dir = L[j];
+      j++;
+    }
+    out.push({start: ymd(start), end: isDate(endLine) ? ymd(endLine) : "", selling: status === "販売中",
+      floor: +fa[1], area: +fa[2], price, layout, dir});
+  }
+  return out.filter(r => r.price > 0 && !r.selling);
+}
+const localRecs = name => { try { return JSON.parse(ls.get("mrrec_" + name) || "[]"); } catch(e) { return []; } };
+const JCLS = {割安: "cheap", 適正: "fair", 割高: "high"};
+function verdict(x, mr, model){
+  let j = null;
+  if (mr) {
+    const diff = Math.round((x.tsubo - mr.tsubo) / mr.tsubo * 100);
+    j = {label: diff <= -8 ? "割安" : diff >= 8 ? "割高" : "適正", diff, basis: `マンションレビュー相場 坪${Math.round(mr.tsubo)}万円`};
+  } else if (model) {
+    const est = model.predict(parseFloat(x.area), parseInt(x.floor) || 0);
+    const diff = Math.round((x.tsubo - est) / est * 100);
+    j = {label: diff <= -8 ? "割安" : diff >= 8 ? "割高" : "適正", diff, basis: `推定相場 坪${Math.round(est)}万円（同じマンションの事例${model.n}件・時期と広さで補正）`};
+  } else if (x.judge) {
+    j = {label: x.judge.label, diff: x.judge.diff, basis: `${x.judge.basis} 坪${Math.round(x.judge.ref)}万円・${x.judge.n}件`};
+  }
+  const sign = d => (d > 0 ? "+" : "") + d;
+  return `<div class="ts">坪単価 <b>${esc(x.tsubo.toFixed(0))}万円</b>${j ? ` <span class="jd ${JCLS[j.label]}">${esc(j.label)} ${esc(sign(j.diff))}%</span>` : ' <span class="jd none">判定材料なし</span>'}</div>`
+    + (j ? `<div class="meta">比較: ${esc(j.basis)}</div>` : '')
+    + (x.peer_ref ? `<div class="ref">参考：近隣 ${esc(x.peer_ref.years)} 坪${esc(Math.round(x.peer_ref.ref))}万円（${esc(sign(x.peer_ref.diff))}%）</div>` : '');
+}
+let view = ls.get("view") || "すべて";
+let cache = null;
+
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function decryptJSON(text, pass){
+  const d = JSON.parse(text);
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({name: "PBKDF2", salt: b64(d.salt), iterations: d.iter || 200000, hash: "SHA-256"},
+    base, {name: "AES-GCM", length: 256}, false, ["decrypt"]);
+  const pt = await crypto.subtle.decrypt({name: "AES-GCM", iv: b64(d.iv)}, key, b64(d.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+const getText = async f => { const r = await fetch(f + "?t=" + Date.now(), {cache: "no-store"}); if (!r.ok) throw new Error(f + " " + r.status); return r.text(); };
+
+function askPass(msg){
+  $("#summary").textContent = "合言葉を入れてください";
+  $("#sub").textContent = msg || "この端末では最初の1回だけです";
+  $("#gate").hidden = false;
+}
+$("#gate").addEventListener("submit", e => {
+  e.preventDefault();
+  const v = $("#pass").value.trim();
+  if (!v) return;
+  ls.set("pass", v); $("#gate").hidden = true; load();
+});
+
+async function load(){
+  const pass = ls.get("pass");
+  if (!pass) { askPass(); return; }
+  $("#summary").textContent = "読み込み中…";
+  let data, manual = {};
+  try {
+    data = await decryptJSON(await getText("data.enc"), pass);
+  } catch(e) {
+    if (e && e.name === "OperationError") { try { localStorage.removeItem("hw_pass"); } catch(err) {} askPass("合言葉が違います。もう一度入れてください"); }
+    else { $("#summary").textContent = "データを読み込めませんでした"; $("#sub").textContent = String(e.message || e); }
+    return;
+  }
+  try { manual = await decryptJSON(await getText("mr.enc"), pass); } catch(e) {}
+  // 前回開いた時刻より後に見つかった物件 = NEW
+  const lastVisit = ls.get("lastVisit");
+  (data.items || []).forEach(it => it.isNew = !!lastVisit && !it.initial && it.first_seen > lastVisit);
+  ls.set("pendingVisit", data.checked_at);
+  cache = {data, lastVisit, manual};
+  render();
+}
+
+function render(){
+  if (!cache) return;
+  const {data, lastVisit, manual} = cache;
+  const mrRef = () => null;
+  const items = data.items || [];
+  const B = data.buildings || [];
+
+  const nNew = items.filter(x => x.isNew).length;
+  $("#summary").textContent = !lastVisit
+    ? `${B.length}棟で売出し ${items.length}件`
+    : nNew ? `新着 ${nNew}件あり！（売出し ${items.length}件）` : `新着なし（売出し ${items.length}件）`;
+  $("#sub").textContent = `最終チェック ${fmt(data.checked_at)}・中古 ${data.scanned || "?"}件から抽出`
+    + (lastVisit ? `\n前回見た時点（${fmt(lastVisit)}）以降の新着に NEW` : "\n次回から、今回以降に出た物件に NEW が付きます")
+    + (data.error ? `\n⚠ 一部取得失敗（前回の結果を表示）: ${data.error}` : "");
+
+  const regions = [...new Set(B.map(b => b.region || "その他"))];
+  const counts = r => items.filter(x => (B[x.b]?.region || "その他") === r);
+  $("#tabs").innerHTML = ["すべて", ...regions].map(r => {
+    const n = r === "すべて" ? items.filter(x => x.isNew).length : counts(r).filter(x => x.isNew).length;
+    return `<button class="tab${r === view ? ' on' : ''}" data-r="${esc(r)}">${esc(r)}${n ? `<span class="dot">${n}</span>` : ''}</button>`;
+  }).join("");
+  $("#tabs").querySelectorAll("button").forEach(btn => btn.addEventListener("click", () => {
+    view = btn.dataset.r; ls.set("view", view); render();
+  }));
+
+  let lastRegion = "";
+  $("#list").innerHTML = B.map((b, bi) => {
+    const r = b.region || "その他";
+    if (view !== "すべて" && r !== view) return "";
+    const head = r !== lastRegion ? `<h3 class="reg">${esc(r)}</h3>` : "";
+    lastRegion = r;
+    const list = items.filter(x => x.b === bi);
+    const mr = mrRef(b.name);
+    const live = new Set(list.map(x => x.id));
+    const recs = [
+      ...((manual[b.name] || {}).records || []).map(r => ({date: r.start, end: r.end, floor: r.floor, area: r.area, price: r.price, layout: r.layout, tsubo: r.price / (r.area / TSUBO), src: "MR"})),
+      ...Object.entries(data.history || {}).filter(([id, hh]) => hh.b === bi && !live.has(id))
+        .map(([id, hh]) => ({date: hh.seen, floor: parseInt(hh.floor) || 0, area: parseFloat(hh.area), tsubo: hh.tsubo, src: "SUUMO"})),
+    ];
+    const model = buildModel(recs);
+    const bn = list.filter(x => x.isNew).length;
+    const rows = list.map(x => {
+      const off = b.dir && x.dir && !x.dir.includes(b.dir);
+      const badges = (x.isNew ? '<span class="badge">NEW</span>' : '')
+        + (x.dir ? `<span class="badge ${b.dir ? (off ? 'gray' : 'dir') : 'gray'}">${esc(x.dir)}向き</span>` : '');
+      const href = /^https:\/\//.test(x.url) ? x.url : "#";
+      return `<a class="it${off ? ' off' : ''}" href="${esc(href)}" target="_blank" rel="noopener">
+        ${x.img && /^https:\/\//.test(x.img) ? `<img src="${esc(x.img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'ph'}))">` : '<div class="ph"></div>'}
+        <div><div class="pr">${badges}${esc(x.price)}</div>
+        <div class="meta">${esc([x.layout, x.area, x.floor && x.floor + "階"].filter(Boolean).join(" / "))}</div>
+        ${x.tsubo ? verdict(x, mr, model) : ''}
+        <div class="meta"><b>${x.initial || x.first_seen <= (data.watch_start?.[b.src] || "") ? `掲載 ${esc(md(x.first_seen.slice(0,10)))}より前から` : `掲載 ${esc(fmt(x.first_seen))}頃（${esc(ago(x.first_seen.slice(0,10)))}）`}</b></div>
+        ${x.posted ? `<div class="meta">SUUMO情報更新 ${esc(md(x.posted))}</div>` : ''}</div></a>`;
+    }).join("");
+    return head + `<section class="bld${bn ? ' hasnew' : ''}">
+      <div class="bh"><h2>${esc(b.name)}</h2><span class="cnt">${list.length ? `売出し ${list.length}件` : ''}${bn ? ` ・ 新着 ${bn}` : ''}</span></div>
+      <div class="bm">${esc(b.info)}</div>
+      ${recs.length ? `<details class="mr"><summary>${model ? `推定相場 坪<b>${esc(Math.round(model.predict()))}万円</b>（${esc(Math.round(model.typical))}㎡・中層・今日時点）・事例${esc(model.n)}件${model.annual != null ? `・年${model.annual >= 0 ? '+' : ''}${esc((model.annual * 100).toFixed(1))}%` : ''}` : `過去の事例 ${esc(recs.length)}件`}</summary>
+        <div class="scroll"><table class="rec"><tr><th>売出開始</th><th>階</th><th>面積</th><th>価格</th><th>坪単価</th></tr>${
+          recs.slice().sort((a, c) => c.date.localeCompare(a.date)).map(r => `<tr><td>${esc(r.date.slice(0, 7).replace("-", "/"))}</td><td>${esc(r.floor || "")}</td><td>${esc(r.area)}</td><td>${r.price ? esc(r.price.toLocaleString()) : "-"}</td><td>${esc(Math.round(r.tsubo))}</td></tr>`).join("")
+        }</table></div><div class="hint">事例：マンションレビューの売出し履歴＋このプログラムの記録。直近ほど重く扱い、時期・広さの差を補正して今日の相場を推定しています。売出価格ベースで、成約価格ではありません。</div></details>` : '<div class="none">相場データ未登録</div>'}
+      ${rows || '<div class="none">現在SUUMOに売出しなし</div>'}</section>`;
+  }).join("");
+}
+
+// ページを離れるときに「見た」ことにする（次に開いたときの NEW 判定基準）
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") { const p = ls.get("pendingVisit"); if (p) ls.set("lastVisit", p); }
+});
+$("#reset").addEventListener("click", () => { try { localStorage.removeItem("hw_lastVisit"); } catch(e) {} load(); });
+load();
+}
+</script>
+</body>
+</html>
