@@ -128,6 +128,27 @@ def fetch_detail(url: str) -> dict:
             res["posted"] = f"{m.group(1)}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
             res["posted_label"] = label
             break
+    # 駐車場（例：「空有 1万5000円～2万5000円／月」「空無」「無」）
+    park = ""
+    for th in soup.find_all(["th", "dt"]):
+        if "駐車場" in th.get_text("", strip=True):
+            td = th.find_next_sibling(["td", "dd"])
+            if td:
+                park = td.get_text(" ", strip=True)
+                break
+    res["parking"] = park[:80]
+    fees = []
+    for m in re.finditer(r"(\d+)万(\d{1,4})?円|(\d{1,3}(?:,\d{3})+|\d{4,6})円", park):
+        if m.group(1):
+            fees.append(int(m.group(1)) * 10000 + int(m.group(2) or 0))
+        else:
+            fees.append(int(m.group(3).replace(",", "")))
+    fees = [f for f in fees if 3000 <= f <= 100000]
+    res["park_min"] = min(fees) if fees else None
+    res["park_max"] = max(fees) if fees else None
+    res["park_avail"] = ("無" if re.search(r"^無|駐車場無|なし", park) else
+                         "空無" if "空無" in park else "空有" if "空有" in park else
+                         "近隣" if "近隣" in park else ("有" if park else ""))
     return res
 
 
@@ -235,14 +256,14 @@ def main():
         old = prev.get(it["id"])
         it["first_seen"] = old["first_seen"] if old else now
         it["initial"] = bool(old.get("initial")) if old else (BUILDINGS[it["b"]]["src"] in new_srcs)
-        if old and old.get("posted") is not None and "posted" in old and old.get("detail_v") == 2:
-            for k in ("dir", "floor", "posted", "posted_label"):
+        if old and old.get("posted") is not None and "posted" in old and old.get("detail_v") == 3:
+            for k in ("dir", "floor", "posted", "posted_label", "parking", "park_min", "park_max", "park_avail"):
                 it[k] = old.get(k, "")
-            it["detail_v"] = 2
+            it["detail_v"] = 3
         else:
             time.sleep(2)
             it.update(fetch_detail(it["url"]))
-            it["detail_v"] = 2
+            it["detail_v"] = 3
 
     # ---- 坪単価と相場判定 ----
     history = prev_data.get("history", {})
