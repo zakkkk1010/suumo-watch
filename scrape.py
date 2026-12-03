@@ -100,6 +100,22 @@ def parse(html: str):
     return out
 
 
+def park_state(t):
+    """駐車場の状態：無（そもそも無い）/空無（あるが満車）/空有/近隣（敷地外）/有/''（不明）"""
+    t = (t or "").strip()
+    if not t or t in ("-", "ー", "－", "―"):
+        return ""
+    if "空無" in t or "空き無" in t or "空きなし" in t or "満車" in t:
+        return "空無"
+    if re.match(r"^(無|なし)", t) or "駐車場無" in t or "駐車場なし" in t:
+        return "無"
+    if "空有" in t or "空き有" in t:
+        return "空有"
+    if "近隣" in t or "敷地外" in t:
+        return "近隣"
+    return "有"
+
+
 def fetch_detail(url: str) -> dict:
     """詳細ページから 向き・所在階・SUUMO掲載日 を取る"""
     res = {"dir": "", "floor": "", "posted": ""}
@@ -148,9 +164,7 @@ def fetch_detail(url: str) -> dict:
     fees = [f for f in fees if 3000 <= f <= 100000]
     res["park_min"] = min(fees) if fees else None
     res["park_max"] = max(fees) if fees else None
-    res["park_avail"] = ("無" if re.search(r"^無|駐車場無|なし", park) else
-                         "空無" if "空無" in park else "空有" if "空有" in park else
-                         "近隣" if "近隣" in park else ("有" if park else ""))
+    res["park_avail"] = park_state(park)
     return res
 
 
@@ -325,6 +339,13 @@ def main():
                            "diff": round((tp - pe["median"]) / pe["median"] * 100)} if pe else None)
 
     # 駐車場料金の記録（建物ごと。空きがない時でも、過去に載った料金を使う）
+    # 駐車場の状態を建物ごとに記録（最後に確認できた状態）
+    park_state_map = prev_data.get("park_state", {})
+    for it in found.values():
+        st = park_state(it.get("parking"))
+        if st:
+            nm = BUILDINGS[it["b"]]["name"]
+            park_state_map[nm] = {"state": st, "seen": now[:10]}
     park_fees = prev_data.get("park_fees", {})
     for it in found.values():
         if it.get("park_min"):
@@ -337,6 +358,7 @@ def main():
     data = {
         "checked_at": now,
         "park_fees": park_fees,
+        "park_state": park_state_map,
         "history": history,
         "bench": bench,
         "scanned": total,
