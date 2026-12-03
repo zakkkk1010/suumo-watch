@@ -2,7 +2,7 @@ name: suumo-watch
 
 on:
   schedule:
-    - cron: "23 * * * *"   # 1時間ごと
+    - cron: "23 */3 * * *"   # 3時間ごと
   workflow_dispatch:
 
 permissions:
