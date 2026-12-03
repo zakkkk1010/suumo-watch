@@ -185,6 +185,21 @@ details.bld>summary{gap:10px}
 .hh-l b{color:var(--ink)}
 .sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}.sw.need{background:#e08a1e}.sw.past{background:#2f6fd0}
 .hh-v{font-size:13px;font-weight:700;margin-top:6px}
+.dv{display:inline-flex;align-items:baseline;gap:2px;font:800 15px inherit;padding:2px 7px;border-radius:8px;background:var(--card);border:1px solid var(--line);margin-right:6px}.dv small{font-size:9px;font-weight:600;color:var(--dim)}
+.d5{color:#0a7d4f}.d4{color:#2f9a52}.d3{color:var(--ink)}.d2{color:#c06a17}.d1{color:#c0392b}
+.rk-bar i.d5{background:#0a7d4f}.rk-bar i.d4{background:#4caf6e}.rk-bar i.d3{background:#8a96a8}.rk-bar i.d2{background:#e08a1e}.rk-bar i.d1{background:#d0452b}
+details.rank{margin-top:12px;border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--card)}
+details.rank>summary{font-weight:700;cursor:pointer}details.rank>summary small{font-weight:400;color:var(--dim);margin-left:6px}
+.rk{display:grid;grid-template-columns:20px 1fr 70px 30px;gap:8px;align-items:center;padding:7px 0;border-top:1px solid var(--line);color:inherit;text-decoration:none}
+.rk-i{font-size:12px;color:var(--dim);text-align:center}.rk-n{font-size:13px;font-weight:600;line-height:1.25}.rk-n small{display:block;font-weight:400;font-size:10.5px;color:var(--dim)}
+.rk-bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.rk-bar i{display:block;height:100%;border-radius:4px}
+.rk-d{font-size:16px;text-align:right}
+details.how{margin-top:8px}details.how summary{font-size:12px;color:var(--dim);cursor:pointer}
+details.asset{margin:4px 0 10px}details.asset summary{font-size:13px;cursor:pointer}details.asset summary b{font-size:16px;margin:0 4px}details.asset summary small{color:var(--dim)}
+.fx{display:grid;gap:5px;margin:8px 0 4px}.fx-r{display:grid;grid-template-columns:76px 1fr 120px;gap:8px;align-items:center;font-size:12px}
+.fx-l small{color:var(--dim);font-size:9.5px;margin-left:3px}.fx-b{height:7px;border-radius:4px;background:var(--line);overflow:hidden}.fx-b i{display:block;height:100%;background:#8a96a8;border-radius:4px}.fx-b i.hi{background:#2f9a52}.fx-b i.lo{background:#e08a1e}
+.fx-n{font-size:11px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.why-list ul{margin:0;padding:0;list-style:none}
 </style>
 </head>
 <body>
@@ -278,6 +293,56 @@ function parseMR(text){
   return out.filter(r => r.price > 0 && !r.selling);
 }
 const localRecs = name => { try { return JSON.parse(ls.get("mrrec_" + name) || "[]"); } catch(e) { return []; } };
+// ===== 資産性スコア（総合偏差値）=====
+// 重み：建物75点＋住戸25点＝100点。各指標を0〜1に正規化して重みを掛ける。
+const AW = [
+  ["walk", "駅徒歩", 15], ["station", "駅力", 12], ["trend", "売値推移", 12], ["pop", "人気", 10],
+  ["brand", "ブランド", 8], ["age", "築年", 8], ["scale", "戸数", 5], ["form", "タワー/板", 5],
+];
+const UW = [["floor", "階数", 9], ["dir", "向き", 8], ["plan", "間取り・広さ", 8]];
+const cl01 = v => Math.max(0, Math.min(1, v));
+function assetBuilding(b, model, recs, list, peer){
+  const a = b.attr || {}, f = {}, note = {};
+  const st = a.st || [];
+  const near = st.length ? Math.min(...st.map(x => x.w)) : null;
+  f.walk = near == null ? .5 : cl01(1 - (near - 1) / 12);
+  note.walk = near == null ? "不明" : `徒歩${near}分（${st.find(x => x.w === near).n}）`;
+  const eff = st.map(x => ({n: x.n, v: x.p - 0.25 * Math.max(0, x.w - 5)})).sort((u, v) => v.v - u.v)[0];
+  f.station = eff ? cl01(eff.v / 5) : .5;
+  note.station = eff ? `${eff.n}（${"★".repeat(Math.round(Math.max(1, eff.v)))}）` : "不明";
+  if (model && model.annual != null) { f.trend = cl01((model.annual + 0.02) / 0.08); note.trend = `年${model.annual >= 0 ? "+" : ""}${(model.annual * 100).toFixed(1)}%`; }
+  else { f.trend = .5; note.trend = "データ不足（中立）"; }
+  const ts = model ? model.predict() : median([...recs.filter(r => !r.selling).map(r => r.tsubo), ...list.map(x => x.tsubo).filter(Boolean)]);
+  if (ts && peer && peer.median) { const r = ts / peer.median; f.pop = cl01((r - 0.8) / 0.5);
+    note.pop = `坪単価が同区・同世代の${r >= 1 ? "+" : ""}${Math.round((r - 1) * 100)}%`;
+    if (r < 0.75) { f.pop = .5 + (f.pop - .5) * .4; note.pop += "（区内の格差が大きく参考値）"; } }
+  else { f.pop = .5; note.pop = "データ不足（中立）"; }
+  f.brand = a.bs ?? .5; note.brand = a.brand || "不明";
+  const age = a.built ? new Date().getFullYear() - a.built : null;
+  f.age = age == null ? .5 : cl01(1 - age / 35); note.age = age == null ? "不明" : `築${age}年`;
+  const u = a.units || parseInt((b.info.match(/(\d+)戸/) || [])[1]) || null;
+  f.scale = u ? cl01(Math.log(u / 30) / Math.log(500 / 30)) : .5; note.scale = u ? `${u}戸` : "不明";
+  f.form = a.type === "タワー" ? 1 : .6; note.form = a.type || "板";
+  const score = AW.reduce((t, [k, , w]) => t + w * f[k], 0);
+  const lack = ["trend", "pop"].filter(k => /不足/.test(note[k])).length;
+  return {f, note, score, lack};
+}
+const DIRSC = {南: 1, 南東: .85, 南西: .8, 東: .6, 西: .5, 北東: .35, 北西: .3, 北: .2};
+function assetUnit(x, b, st){
+  const f = {}, note = {};
+  const fl = parseInt(x.floor) || 0, mx = Math.max((b.attr || {}).floors || 0, st.maxFloor || 0, fl);
+  f.floor = !fl ? .5 : fl <= 2 ? .1 : cl01(.2 + .8 * fl / mx); note.floor = fl ? `${fl}階/${mx}階` : "不明";
+  f.dir = x.dir ? (DIRSC[x.dir] ?? .5) : .5; note.dir = x.dir ? x.dir + "向き" : "不明";
+  const ar = parseFloat(x.area) || 0;
+  let pl = !ar ? .5 : ar >= 65 && ar <= 90 ? 1 : (ar >= 55 && ar < 65) || (ar > 90 && ar <= 110) ? .75 : ar >= 45 && ar < 55 ? .5 : .3;
+  if (/^1|ワンルーム|1K|1R/.test(x.layout || "")) pl = Math.min(pl, .5);
+  f.plan = pl; note.plan = [x.layout, ar ? ar + "㎡" : ""].filter(Boolean).join(" ");
+  return {f, note, score: UW.reduce((t, [k, , w]) => t + w * f[k], 0)};
+}
+const devCls = d => d >= 60 ? "d5" : d >= 55 ? "d4" : d >= 45 ? "d3" : d >= 40 ? "d2" : "d1";
+const factorBars = (W, f, note) => `<div class="fx">${W.map(([k, lab, w]) =>
+  `<div class="fx-r"><span class="fx-l">${lab}<small>${w}</small></span><span class="fx-b"><i style="width:${Math.round(f[k] * 100)}%" class="${f[k] >= .7 ? "hi" : f[k] < .4 ? "lo" : ""}"></i></span><span class="fx-n">${esc(note[k])}</span></div>`).join("")}</div>`;
+
 // ===== 物件ごとの考察 =====
 const DIRS_GOOD = ["南", "南東", "南西"];
 const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 864e5);
@@ -583,6 +648,17 @@ function render(){
     return {b, bi, list, uniq, recs, model, st, an, bv, offSuumo, park, best, nNewB};
   });
   const inView = p => view === "すべて" || (p.b.region || "その他") === view;
+  // ---- 資産性 偏差値（監視中の全棟で標準化）----
+  for (const p of per) p.asset = assetBuilding(p.b, p.model, p.recs, p.list, (data.bench || {})[p.bi]?.peer);
+  const bs = per.map(p => p.asset.score), mu = bs.reduce((a, c) => a + c, 0) / bs.length;
+  const sd = Math.sqrt(bs.reduce((a, c) => a + (c - mu) ** 2, 0) / bs.length) || 1, sdT = Math.sqrt(sd * sd + 16);
+  for (const p of per) {
+    p.asset.dev = Math.round(50 + 10 * (p.asset.score - mu) / sd);
+    p.unitA = new Map(p.list.map(x => { const u = assetUnit(x, p.b, p.st); return [x.id, {...u, dev: Math.round(50 + 10 * (p.asset.score + u.score - mu - 12.5) / sdT)}]; }));
+    for (const x of p.list) { const u = p.unitA.get(x.id), A = p.an.get(x.id);
+      const good = UW.filter(([k]) => u.f[k] >= .8).map(([, l]) => l), bad = UW.filter(([k]) => u.f[k] < .4).map(([, l]) => l);
+      A.pts.unshift([u.dev >= 55 ? "good" : u.dev < 45 ? "bad" : "neu", `資産性：総合偏差値${u.dev}（建物${p.asset.dev}${good.length ? "、この部屋は" + good.join("・") + "が強み" : ""}${bad.length ? "、" + bad.join("・") + "が弱み" : ""}）。`]); }
+  }
 
   // ---- いまの判断（ひと目でわかる要約）----
   const picks = per.filter(inView).flatMap(p => p.uniq.map(x => ({p, x, a: p.an.get(x.id)})))
@@ -613,6 +689,14 @@ function render(){
         <span class="pk-main"><small class="pk-v">${esc(o.a.verdict.t)}</small><b>${esc(o.p.b.name)}</b><small>${esc([o.x.floor && o.x.floor + "階", o.x.layout, o.x.area].filter(Boolean).join(" ・ "))}</small></span>
         <span class="pk-r"><b>${esc(o.x.price)}</b>${jchip(o.a.diff)}</span></a>`).join("")}</div>`
       : `<div class="calm">いま強く推せる物件はありません。待ちで大丈夫です。</div>`}
+    ${(() => { const rk = per.filter(inView).slice().sort((u, v) => v.asset.dev - u.asset.dev);
+      return `<details class="rank"${ls.get("rankOpen") === "1" ? " open" : ""}><summary>資産性 偏差値ランキング<small>${rk.length}棟</small></summary>
+        ${rk.map((p, i) => { const top = AW.filter(([k]) => p.asset.f[k] >= .75).slice(0, 2).map(([, l]) => l), low = AW.filter(([k]) => p.asset.f[k] < .35).slice(0, 2).map(([, l]) => l);
+          return `<a class="rk" href="#b${p.bi}" data-open="b${p.bi}"><span class="rk-i">${i + 1}</span><span class="rk-n">${esc(p.b.name)}<small>${top.length ? "◎" + esc(top.join("・")) : ""}${low.length ? " ▲" + esc(low.join("・")) : ""}${p.asset.lack ? " ※一部データ不足" : ""}</small></span>
+            <span class="rk-bar"><i class="${devCls(p.asset.dev)}" style="width:${Math.max(4, Math.min(100, (p.asset.dev - 30) / 45 * 100)).toFixed(0)}%"></i></span><b class="rk-d ${devCls(p.asset.dev)}">${p.asset.dev}</b></a>`; }).join("")}
+        <details class="how"><summary>偏差値の出し方</summary><div class="hint">建物75点：駅徒歩15・駅力12・売値推移12・人気10・ブランド8・築年8・戸数5・タワー/板5。住戸25点：階数9・向き8・間取り/広さ8。<br>
+        各指標を0〜1に換算して重みを掛け、監視中の${per.length}棟の平均を50として標準化。駅力は駅の格（乗換・ターミナル性）を5段階で評価し、遠い駅は1分ごとに減点。売値推移はマンションレビュー＋記録からの年率、人気は坪単価が同じ区・同世代の中古平均より何%高いか。データ不足の項目は中立（0.5）で計算。部屋ごとの偏差値は建物の点に階数・向き・間取りを足したもの。重みは中古の売れやすさ・値下がりしにくさに効く順の経験則で、統計的に推定したものではありません。</div></details>
+      </details>`; })()}
   </section>`;
 
   // ---- 物件の行（たたんだ状態で一覧できる）----
@@ -635,7 +719,7 @@ function render(){
     const d = x.initial || x.first_seen <= (data.watch_start?.[B[x.b]?.src] || "") ? null : daysBetween(x.first_seen.slice(0, 10), new Date().toISOString().slice(0, 10));
     return d != null ? `<span class="ic"><svg viewBox="0 0 20 20" width="14" height="14"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 5v5l3 2" stroke="currentColor" stroke-width="1.5" fill="none"/></svg>${d === 0 ? "今日" : d + "日"}</span>` : "";
   };
-  const itemHtml = (b, model, an, x, st, park) => {
+  const itemHtml = (b, model, an, x, st, park, ua) => {
     const A = an.get(x.id);
     const off = b.dir && x.dir && !x.dir.includes(b.dir);
     const href = /^https:\/\//.test(x.url) ? x.url : "#";
@@ -652,18 +736,19 @@ function render(){
       ${gauge(A.diff)}
       <div class="c-foot">
         <span class="vb ${VCLS[A.verdict.k]}">${esc(A.verdict.t)}</span>
+        ${ua ? `<span class="kv">資産<b class="${devCls(ua.dev)}">${ua.dev}</b></span>` : ""}
         ${x.tsubo ? `<span class="kv">坪<b>${esc(x.tsubo.toFixed(0))}</b>万</span>` : ""}
         ${A.hh ? `<span class="kv">月<b>${esc((A.hh.buyM / 1e4).toFixed(1))}</b>万</span>` : ""}
         <button class="why-btn" type="button">考察 ▾</button>
       </div>
-      <ul class="why-list" hidden>${A.pts.map(([k, t]) => `<li class="${k}">${esc(t)}</li>`).join("")}</ul>
+      <div class="why-list" hidden><ul>${A.pts.map(([k, t]) => `<li class="${k}">${esc(t)}</li>`).join("")}</ul>${ua ? factorBars(UW, ua.f, ua.note) : ""}</div>
     </div>`;
   };
-  const bldHtml = ({b, bi, list, uniq, recs, model, st, an, bv, offSuumo, park, nNewB}) => {
+  const bldHtml = ({b, bi, list, uniq, recs, model, st, an, bv, offSuumo, park, nNewB, asset, unitA}) => {
     // 同じ部屋の重複掲載はまとめる
     const dupCount = {}; for (const x of list) { const k = `${parseInt(x.floor)}|${parseFloat(x.area)}`; dupCount[k] = (dupCount[k] || 0) + 1; }
     for (const x of uniq) { const n = dupCount[`${parseInt(x.floor)}|${parseFloat(x.area)}`]; x._dupN = n > 1 ? n : 0; }
-    const rows = uniq.slice().sort((u, v) => an.get(v.id).score - an.get(u.id).score).map(x => itemHtml(b, model, an, x, st, park)).join("");
+    const rows = uniq.slice().sort((u, v) => an.get(v.id).score - an.get(u.id).score).map(x => itemHtml(b, model, an, x, st, park, unitA.get(x.id))).join("");
     const meta = [b.info.split("・").slice(1, 3).join("・"), model ? `相場 坪${Math.round(model.predict())}万` : null,
       park.avail === "無" ? "駐車場なし" : park.avail === "空無" ? `駐車場 満車${park.fee != null ? `（空けば${man(park.lo)}万${park.src === "area" ? "目安" : ""}）` : ""}` : park.avail === "" ? `駐車場 有無不明${park.fee != null ? `（あれば${man(park.lo)}万目安）` : ""}` : park.fee != null ? `駐車場 ${park.avail === "近隣" ? "近隣 " : ""}${man(park.lo)}万${park.src === "area" ? "目安" : "〜"}` : "駐車場あり"].filter(Boolean).join(" ・ ");
     const open = nNewB > 0 || ls.get("open_" + bi) === "1";
@@ -671,10 +756,11 @@ function render(){
       <summary>
         ${(() => { const im = (uniq.find(x => x.img) || {}).img; return im ? `<img class="b-thumb" src="${esc(big(im))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.removeAttribute('src')">` : `<span class="b-thumb ph"></span>`; })()}
         <span class="b-name">${esc(b.name)}${nNewB ? `<span class="badge">NEW ${nNewB}</span>` : ""}<small>${esc(meta)}</small></span>
-        <span class="b-right"><span class="vb ${VCLS[bv.k]}">${esc(bv.t)}</span>
+        <span class="b-right"><span class="dv ${devCls(asset.dev)}" title="資産性 偏差値"><small>資産</small>${asset.dev}</span><span class="vb ${VCLS[bv.k]}">${esc(bv.t)}</span>
           <span class="dots">${uniq.map(x => { const d = an.get(x.id).diff; const c = d == null ? "na" : d <= -8 ? "c1" : d <= -4 ? "c2" : d >= 8 ? "c5" : d >= 4 ? "c4" : "c3"; return `<i class="${c}"></i>`; }).join("")}</span></span>
       </summary>
       <div class="b-body">
+        <details class="asset"><summary>資産性 偏差値 <b class="${devCls(asset.dev)}">${asset.dev}</b><small>（建物の内訳）</small></summary>${factorBars(AW, asset.f, asset.note)}</details>
         ${offSuumo.length ? `<div class="off">SUUMO以外で販売中：${offSuumo.map(r => {
           const d = model ? Math.round((r.tsubo - model.predict(r.area, r.floor)) / model.predict(r.area, r.floor) * 100) : null;
           return esc(`${r.floor}階 ${r.area}㎡ ${r.dir ? r.dir + "向き " : ""}${yen(r.price)}${d != null ? `（相場${sign(d)}%）` : ""}`);
@@ -702,7 +788,8 @@ function render(){
   }));
   // 開閉状態を覚える／注目から該当物件を開く
   $("#list").querySelectorAll("details.bld").forEach(d => d.addEventListener("toggle", () => ls.set("open_" + d.dataset.bi, d.open ? "1" : "0")));
-  $("#list").querySelectorAll("a.pick").forEach(a => a.addEventListener("click", e => {
+  $("#list").querySelector("details.rank")?.addEventListener("toggle", e => ls.set("rankOpen", e.target.open ? "1" : "0"));
+  $("#list").querySelectorAll("a.pick, a.rk").forEach(a => a.addEventListener("click", e => {
     e.preventDefault(); const d = document.getElementById(a.dataset.open);
     if (d) { const p = d.closest("details.idle"); if (p) p.open = true; d.open = true; d.scrollIntoView({behavior: "smooth", block: "start"}); }
   }));
