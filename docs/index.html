@@ -202,6 +202,14 @@ details.asset{margin:4px 0 10px}details.asset summary{font-size:13px;cursor:poin
 .why-list ul{margin:0;padding:0;list-style:none}
 .trend5{margin:6px 0 10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;font-size:12.5px}.trend5>b{font-size:12px;color:var(--dim)}
 .t5r{display:grid;grid-template-columns:1fr auto 70px;gap:8px;align-items:baseline;padding:3px 0}.t5r b{font-size:14px}.t5r small{color:var(--dim);text-align:right}
+.newlist{margin:12px 0;border:2px solid #e0a020;border-radius:12px;padding:8px 10px;background:var(--card)}
+.nl-t{font-weight:800}.nl-t small{font-weight:400;color:var(--dim);margin-left:8px;font-size:11px}
+.nl{display:grid;grid-template-columns:52px 1fr auto;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line);color:inherit;text-decoration:none}
+.nl-d{font-size:11px;color:var(--dim);display:flex;flex-direction:column;gap:2px}.nlnew{background:#e0452b;color:#fff;font-size:10px;padding:1px 5px;border-radius:4px;width:max-content}
+.nl-m b{display:block;font-size:13.5px}.nl-m small{font-size:11.5px;color:var(--dim)}
+.nl-p{text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:3px}.nl-p b{font-size:14px}
+.nl-dup{display:block;color:#c06a17 !important}
+.card.flash{outline:3px solid #e0a020;outline-offset:2px;transition:outline .3s}
 </style>
 </head>
 <body>
@@ -703,7 +711,7 @@ function render(){
     const model = buildModel(recs);
     const st = buildingStats(b, model, recs);
     const park = parkingOf(list, (data.park_fees || {})[b.name], areaFee[b.src], (data.park_state || {})[b.name], b.park);
-    const seenU = new Set(); for (const x of list) { const k = `${parseInt(x.floor)}|${parseFloat(x.area)}`; x._dup = seenU.has(k); seenU.add(k); }
+    const seenU = new Map(); for (const x of list) { const k = `${parseInt(x.floor)}|${parseFloat(x.area)}`; x._dup = seenU.has(k); x._rep = x._dup ? seenU.get(k) : x.id; if (!x._dup) seenU.set(k, x.id); }
     const an = new Map(list.map(x => { try { return [x.id, analyze(x, b, model, st, recs, data.watch_start?.[b.src], park)]; }
       catch (e) { console.error(e); return [x.id, {score: 0, verdict: {k: "hold", t: "分析エラー"}, pts: [["neu", "この物件の分析中にエラーが出ました。"]], diff: null, est: null}]; } }));
     const uniq = list.filter(x => !x._dup);
@@ -748,6 +756,19 @@ function render(){
       <div class="kpi"><b>${per.filter(inView).reduce((s, p) => s + p.uniq.length, 0)}</b><span>売出し</span></div>
       <div class="kpi"><b>${picks.length}</b><span>注目</span></div>
     </div>
+    ${(() => {
+      const wk = new Date(Date.now() - 7 * 864e5).toISOString();
+      const all = per.flatMap(p => p.list.filter(x => !x.initial && (x.isNew || (x.first_seen || "") > wk)).map(x => ({p, x})))
+        .sort((u, v) => (v.x.isNew - u.x.isNew) || (v.x.first_seen || "").localeCompare(u.x.first_seen || ""));
+      const rows = nNew ? all.filter(r => r.x.isNew) : all.slice(0, 3);   // NEWがあればNEWだけ、なければ直近3件
+      if (!rows.length) return "";
+      return `<div class="newlist"><div class="nl-t">${nNew ? `新着 ${nNew}件` : "最近の新着"}<small>タップで物件へ</small></div>
+        ${rows.map(({p, x}) => { const A = p.an.get(x.id) || {};
+          return `<a class="nl" href="#c${esc(x._rep || x.id)}" data-bi="${p.bi}" data-id="${esc(x._rep || x.id)}">
+            <span class="nl-d">${x.isNew ? '<b class="nlnew">NEW</b>' : ""}${esc((x.first_seen || "").slice(5, 10).replace("-", "/"))}</span>
+            <span class="nl-m"><b>${esc(p.b.name)}</b><small>${esc([x.floor ? x.floor + "階" : "", x.area, x.layout, x.dir ? x.dir + "向き" : ""].filter(Boolean).join(" ・ "))}</small>${x._dup ? '<small class="nl-dup">※すでに出ている部屋を別の不動産会社も掲載</small>' : ""}</span>
+            <span class="nl-p"><b>${esc(x.price || "")}</b>${jchip(A.diff)}</span></a>`; }).join("")}</div>`;
+    })()}
     ${minBe != null && (view === "すべて" || view === HH.region) ? (() => {
       const tr = per.filter(p => p.model && p.model.annual != null && (!HH.region || p.b.region === HH.region)).map(p => p.model.annual);
       const past = tr.length ? tr.slice().sort((a, c) => a - c)[Math.floor(tr.length / 2)] : null;
@@ -802,7 +823,7 @@ function render(){
     const off = b.dir && x.dir && !x.dir.includes(b.dir);
     const href = /^https:\/\//.test(x.url) ? x.url : "#";
     const img = x.img && /^https:\/\//.test(x.img) ? big(x.img) : "";
-    return `<div class="card${off ? " off" : ""}${x.isNew ? " isnew" : ""}">
+    return `<div class="card${off ? " off" : ""}${x.isNew ? " isnew" : ""}" id="c${esc(x.id)}">
       <a class="c-link" href="${esc(href)}" target="_blank" rel="noopener">
         <div class="c-img">${img ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.removeAttribute('src')">` : ""}${x.isNew ? '<span class="ribbon">NEW</span>' : ""}<span class="go">SUUMO ↗</span></div>
         <div class="c-main">
@@ -874,6 +895,13 @@ function render(){
   // 開閉状態を覚える／注目から該当物件を開く
   $("#list").querySelectorAll("details.bld").forEach(d => d.addEventListener("toggle", () => ls.set("open_" + d.dataset.bi, d.open ? "1" : "0")));
   $("#list").querySelector("details.rank")?.addEventListener("toggle", e => ls.set("rankOpen", e.target.open ? "1" : "0"));
+  $("#list").querySelectorAll("a.nl").forEach(a => a.addEventListener("click", e => {
+    e.preventDefault();
+    const go = () => { const c = document.getElementById("c" + a.dataset.id), d = document.getElementById("b" + a.dataset.bi);
+      if (d) { const p = d.closest("details.idle"); if (p) p.open = true; d.open = true; }
+      const t = c || d; if (t) { t.scrollIntoView({behavior: "smooth", block: "center"}); if (c) { c.classList.add("flash"); setTimeout(() => c.classList.remove("flash"), 2000); } } };
+    if (!document.getElementById("c" + a.dataset.id)) { view = "すべて"; ls.set("view", view); render(); setTimeout(go, 50); } else go();
+  }));
   $("#list").querySelectorAll("a.pick, a.rk").forEach(a => a.addEventListener("click", e => {
     e.preventDefault(); const d = document.getElementById(a.dataset.open);
     if (d) { const p = d.closest("details.idle"); if (p) p.open = true; d.open = true; d.scrollIntoView({behavior: "smooth", block: "start"}); }
