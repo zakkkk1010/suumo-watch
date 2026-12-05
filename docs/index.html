@@ -368,15 +368,16 @@ const localRecs = name => { try { return JSON.parse(ls.get("mrrec_" + name) || "
 // ===== 資産性スコア（総合偏差値）=====
 // 調査ベースの重み：建物84点（立地28・市場評価20・建物/リスク36）＋住戸16点＝100点。
 const AW = [
-  ["walk", "駅徒歩", 10], ["access", "都心アクセス", 8], ["station", "駅力（乗降客数）", 7],
-  ["city", "都市の市場力", 8], ["land", "街の力（地価の伸び）", 7],
-  ["trend", "値上がり率", 10], ["pop", "人気（売れやすさ）", 10],
-  ["age", "築年", 8], ["hazard", "災害リスク", 5], ["form", "タワー/板", 4], ["brand", "ブランド", 4],
+  ["walk", "駅徒歩", 10], ["access", "都心アクセス", 7], ["station", "駅力（乗降客数）", 6],
+  ["city", "都市の市場力", 7], ["land", "街の力（地価の伸び）", 6],
+  ["trend", "値上がり率", 8], ["pop", "人気（売れやすさ）", 9],
+  ["ext", "外部評価（MR偏差値など）", 10],
+  ["age", "築年", 7], ["hazard", "災害リスク", 5], ["form", "タワー/板", 3], ["brand", "ブランド", 3],
   ["mgmt", "管理", 2], ["scale", "戸数", 2],
 ];
 const UW = [["dir", "向き", 6], ["floor", "階数", 5], ["plan", "間取り・広さ", 4]];
 const cl01 = v => Math.max(0, Math.min(1, v));
-function assetBuilding(b, model, recs, list, peer, regMed){
+function assetBuilding(b, model, recs, list, peer, regMed, ext){
   const a = b.attr || {}, f = {}, note = {};
   const st = a.st || [];
   const near = st.length ? Math.min(...st.map(x => x.w)) : null;
@@ -407,7 +408,17 @@ function assetBuilding(b, model, recs, list, peer, regMed){
   f.mgmt = a.mg ? cl01((a.mg - 50) / 50) : .5; note.mgmt = a.mg ? `管理適正評価${a.mg}点` : "未公表（中立）";
   const u = a.units || parseInt((b.info.match(/(\d+)戸/) || [])[1]) || null;
   f.scale = u ? scaleScore(u) : .5; note.scale = u ? `${u}戸` : "不明";
-  const score = AW.reduce((t, [k, , w]) => t + w * f[k], 0);
+  // 外部評価：マンションレビュー偏差値・新築時からの騰落率・まちむすびの街の評価（貼り付けで登録）
+  const ex = ext || {}, parts = [];
+  if (ex.mr != null) parts.push([.6, cl01((ex.mr - 40) / 35)]);
+  if (ex.rate != null) parts.push([.25, cl01((ex.rate + 10) / 60)]);
+  if (ex.machi != null) parts.push([.15, cl01((ex.machi - 3) / 2)]);
+  if (parts.length) { const sw = parts.reduce((t, [w]) => t + w, 0); f.ext = parts.reduce((t, [w, v]) => t + w * v, 0) / sw;
+    note.ext = [ex.mr != null ? `MR偏差値${ex.mr}` : "", ex.rate != null ? `騰落率${ex.rate >= 0 ? "+" : ""}${ex.rate}%` : "", ex.machi != null ? `まちむすび${ex.machi}` : ""].filter(Boolean).join("・"); }
+  else { f.ext = null; note.ext = "未登録（計算から除外）"; }
+  // 未登録の項目は除外し、残りの配点で85点満点に換算
+  const used = AW.filter(([k]) => f[k] != null), wsum = used.reduce((t, [, , w]) => t + w, 0);
+  const score = used.reduce((t, [k, , w]) => t + w * f[k], 0) * 85 / wsum;
   const lack = ["trend", "pop"].filter(k => /不足|推定/.test(note[k])).length;
   return {f, note, score, lack};
 }
@@ -448,7 +459,7 @@ function assetUnit(x, b, st){
 }
 const devCls = d => d >= 60 ? "d5" : d >= 55 ? "d4" : d >= 45 ? "d3" : d >= 40 ? "d2" : "d1";
 const factorBars = (W, f, note) => `<div class="fx">${W.map(([k, lab, w]) =>
-  `<div class="fx-r"><span class="fx-l">${lab}<small>${w}</small></span><span class="fx-b"><i style="width:${Math.round(f[k] * 100)}%" class="${f[k] >= .7 ? "hi" : f[k] < .4 ? "lo" : ""}"></i></span><span class="fx-n">${esc(note[k])}</span></div>`).join("")}</div>`;
+  `<div class="fx-r"><span class="fx-l">${lab}<small>${w}</small></span><span class="fx-b"><i style="width:${Math.round((f[k] ?? 0) * 100)}%" class="${f[k] == null ? "" : f[k] >= .7 ? "hi" : f[k] < .4 ? "lo" : ""}"></i></span><span class="fx-n">${esc(note[k])}</span></div>`).join("")}</div>`;
 
 // ===== 物件ごとの考察 =====
 const DIRS_GOOD = ["南", "南東", "南西"];
@@ -761,7 +772,7 @@ function render(){
   const regMed = {};
   for (const p of per) if (p.model && p.model.annual != null) (regMed[p.b.region] = regMed[p.b.region] || []).push(p.model.annual);
   for (const k in regMed) { const xs = regMed[k]; regMed[k] = {v: median(xs), n: xs.length}; }
-  for (const p of per) p.asset = assetBuilding(p.b, p.model, p.recs, p.list, (data.bench || {})[p.bi]?.peer, regMed[p.b.region]);
+  for (const p of per) p.asset = assetBuilding(p.b, p.model, p.recs, p.list, (data.bench || {})[p.bi]?.peer, regMed[p.b.region], ((manual._ext || {})[p.b.name]));
   const bs = per.map(p => p.asset.score), mu = bs.reduce((a, c) => a + c, 0) / bs.length;
   const sd = Math.sqrt(bs.reduce((a, c) => a + (c - mu) ** 2, 0) / bs.length) || 1, sdT = Math.sqrt(sd * sd + 7);
   for (const p of per) {
@@ -816,14 +827,14 @@ function render(){
       : `<div class="calm">いま強く推せる物件はありません。待ちで大丈夫です。</div>`}
     ${(() => { const rk = per.filter(inView).slice().sort((u, v) => v.asset.dev - u.asset.dev);
       return `<details class="rank"${ls.get("rankOpen") === "1" ? " open" : ""}><summary>資産性 偏差値ランキング<small>${rk.length}棟</small></summary>
-        ${rk.map((p, i) => { const top = AW.filter(([k]) => p.asset.f[k] >= .75).slice(0, 2).map(([, l]) => l), low = AW.filter(([k]) => p.asset.f[k] < .35).slice(0, 2).map(([, l]) => l);
+        ${rk.map((p, i) => { const top = AW.filter(([k]) => p.asset.f[k] != null && p.asset.f[k] >= .75).slice(0, 2).map(([, l]) => l), low = AW.filter(([k]) => p.asset.f[k] != null && p.asset.f[k] < .35).slice(0, 2).map(([, l]) => l);
           return `<a class="rk" href="#b${p.bi}" data-open="b${p.bi}"><span class="rk-i">${i + 1}</span><span class="rk-n">${esc(p.b.name)}<small>${top.length ? "◎" + esc(top.join("・")) : ""}${low.length ? " ▲" + esc(low.join("・")) : ""}${p.asset.lack ? " ※一部データ不足" : ""}</small></span>
             <span class="rk-bar"><i class="${devCls(p.asset.dev)}" style="width:${Math.max(4, Math.min(100, (p.asset.dev - 30) / 45 * 100)).toFixed(0)}%"></i></span><b class="rk-d ${devCls(p.asset.dev)}">${p.asset.dev}</b></a>`; }).join("")}
         <details class="how"><summary>偏差値の出し方（調査ベース）</summary><div class="hint">
-        <b>立地25</b>：駅徒歩10・都心アクセス8（ターミナルまで徒歩＋乗車の分数）・駅力7（最寄りで一番強い駅の乗降客数。遠い駅は減点）。<br>
-        <b>都市と街15</b>：都市の市場力8（エリアの中古マンション価格の年率。東京23区・大阪市中心部ほど高い）・街の力7（区・市の住宅地の地価上昇率）。<br>
-        <b>市場評価20</b>：値上がり率10（その建物の過去5年の年率そのもの。データがなければ同じ地域で実測した建物の中央値、それもなければエリアの年率の半分で推定）・人気＝売れやすさ10（掲載日数の中央値7割＋値下げなし率3割）。<br>
-        <b>建物・リスク25</b>：築年8・災害リスク5・タワー/板4・ブランド4・管理2・戸数2。<br>
+        <b>立地23</b>：駅徒歩10・都心アクセス7（ターミナルまで徒歩＋乗車の分数）・駅力6（最寄りで一番強い駅の乗降客数。遠い駅は減点）。<br>
+        <b>都市と街13</b>：都市の市場力7（エリアの中古マンション価格の年率。東京23区・大阪市中心部ほど高い）・街の力6（区・市の住宅地の地価上昇率）。<br>
+        <b>市場評価17</b>：値上がり率8（その建物の過去5年の年率そのもの。データがなければ同じ地域で実測した建物の中央値、それもなければエリアの年率の半分で推定）・人気＝売れやすさ9（掲載日数の中央値7割＋値下げなし率3割）。<br>
+        <b>外部評価10</b>：マンションレビュー偏差値（6割）・新築時からの騰落率（2.5割）・まちむすびの街の評価（1.5割）。未登録の建物はこの項目を除いて換算。<br><b>建物・リスク22</b>：築年7・災害リスク5・タワー/板3・ブランド3・管理2・戸数2。<br>
         <b>部屋15</b>：向き6・階数5・間取り/広さ4。<br>
         各指標を0〜1に換算して重みを掛け、監視中の${per.length}棟の平均を50として標準化。</div></details>
       </details>`; })()}
