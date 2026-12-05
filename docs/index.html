@@ -368,26 +368,33 @@ const localRecs = name => { try { return JSON.parse(ls.get("mrrec_" + name) || "
 // ===== 資産性スコア（総合偏差値）=====
 // 調査ベースの重み：建物84点（立地28・市場評価20・建物/リスク36）＋住戸16点＝100点。
 const AW = [
-  ["walk", "駅徒歩", 13], ["access", "都心アクセス", 13], ["lines", "使える路線数", 2],
-  ["trend", "売値推移", 10], ["pop", "人気（売れやすさ）", 10], ["age", "築年", 10],
-  ["hazard", "災害リスク", 6], ["form", "タワー/板", 5], ["brand", "ブランド", 5],
-  ["mgmt", "管理", 4], ["scale", "戸数", 3], ["future", "将来性", 3],
+  ["walk", "駅徒歩", 10], ["access", "都心アクセス", 8], ["station", "駅力（乗降客数）", 7],
+  ["city", "都市の市場力", 8], ["land", "街の力（地価の伸び）", 7],
+  ["trend", "値上がり率", 10], ["pop", "人気（売れやすさ）", 10],
+  ["age", "築年", 8], ["hazard", "災害リスク", 5], ["form", "タワー/板", 4], ["brand", "ブランド", 4],
+  ["mgmt", "管理", 2], ["scale", "戸数", 2],
 ];
-const UW = [["dir", "向き", 6], ["floor", "階数", 5], ["plan", "間取り・広さ", 5]];
+const UW = [["dir", "向き", 6], ["floor", "階数", 5], ["plan", "間取り・広さ", 4]];
 const cl01 = v => Math.max(0, Math.min(1, v));
-function assetBuilding(b, model, recs, list, peer){
+function assetBuilding(b, model, recs, list, peer, regMed){
   const a = b.attr || {}, f = {}, note = {};
   const st = a.st || [];
   const near = st.length ? Math.min(...st.map(x => x.w)) : null;
   f.walk = near == null ? .5 : cl01(1 - (near - 1) / 12);   // 1分あたり約3%の価格差に相当
   note.walk = near == null ? "不明" : `徒歩${near}分（${st.find(x => x.w === near).n}）`;
   f.access = a.T ? cl01(1 - (a.T - 6) / 20) : .5; note.access = a.T ? `ターミナルまで約${a.T}分` : "不明";
-  f.lines = a.lines ? cl01((a.lines - 1) / 2) : .5; note.lines = a.lines ? `${a.lines}路線` : "不明";
+  // 駅力：使える駅のうち最も強い駅の乗降客数（1万人=0、30万人以上=1.0）。徒歩5分を超える駅は1分ごとに0.04減点
+  const sp = st.filter(x => x.pax).map(x => ({n: x.n, pax: x.pax, v: cl01(Math.log(x.pax / 1e4) / Math.log(30)) - 0.04 * Math.max(0, x.w - 5)})).sort((u, v) => v.v - u.v)[0];
+  f.station = sp ? cl01(sp.v) : .5; note.station = sp ? `${sp.n} 約${sp.pax >= 1e6 ? "100万" : Math.round(sp.pax / 1e3) / 10 + "万"}人/日` : "不明";
+  // 都市の市場力：エリアの中古マンション価格の年率（0%=0、15%以上=1.0）
   const ar = areaRate(a.idx);
-  if (model && model.annual != null) {
-    const ex = ar != null ? model.annual - ar : null;
-    f.trend = ex != null ? cl01((ex + 0.06) / 0.12) : cl01((model.annual + 0.02) / 0.08);
-    note.trend = `年${model.annual >= 0 ? "+" : ""}${(model.annual * 100).toFixed(1)}%` + (ex != null ? `（${a.idx}比${ex >= 0 ? "+" : ""}${(ex * 100).toFixed(1)}）` : ""); }
+  f.city = ar != null ? cl01(ar / 0.15) : .5; note.city = ar != null ? `${a.idx} 年${ar >= 0 ? "+" : ""}${(ar * 100).toFixed(1)}%` : "不明";
+  // 街の力：区・市の住宅地の地価変動率（0%=0、10%以上=1.0）
+  f.land = a.land != null ? cl01(a.land / 0.10) : .5; note.land = a.landN || "不明";
+  // 値上がり率：この建物の過去5年の年率そのもの（-2%=0、+10%以上=1.0）。データがなければエリアの年率の半分で推定
+  if (model && model.annual != null) { f.trend = cl01((model.annual + 0.02) / 0.12); note.trend = `年${model.annual >= 0 ? "+" : ""}${(model.annual * 100).toFixed(1)}%`; }
+  else if (regMed && regMed.n >= 3) { const est = regMed.v; f.trend = cl01((est + 0.02) / 0.12); note.trend = `推定 年${est >= 0 ? "+" : ""}${(est * 100).toFixed(1)}%（同じ地域で実測した${regMed.n}棟の中央値）`; }
+  else if (ar != null) { const est = ar * 0.5; f.trend = cl01((est + 0.02) / 0.12); note.trend = `推定 年+${(est * 100).toFixed(1)}%（エリアの年率の半分）`; }
   else { f.trend = .5; note.trend = "データ不足（中立）"; }
   const lq = liquidity(recs);
   if (lq) { f.pop = lq.score; note.pop = `中央${lq.med}日で売れる・値下げなし${Math.round(lq.noCut * 100)}%（${lq.n}件）`; }
@@ -400,9 +407,8 @@ function assetBuilding(b, model, recs, list, peer){
   f.mgmt = a.mg ? cl01((a.mg - 50) / 50) : .5; note.mgmt = a.mg ? `管理適正評価${a.mg}点` : "未公表（中立）";
   const u = a.units || parseInt((b.info.match(/(\d+)戸/) || [])[1]) || null;
   f.scale = u ? scaleScore(u) : .5; note.scale = u ? `${u}戸` : "不明";
-  f.future = a.fut ?? .5; note.future = a.futN || "不明";
   const score = AW.reduce((t, [k, , w]) => t + w * f[k], 0);
-  const lack = ["trend", "pop"].filter(k => /不足/.test(note[k])).length;
+  const lack = ["trend", "pop"].filter(k => /不足|推定/.test(note[k])).length;
   return {f, note, score, lack};
 }
 // 戸数：30戸以下0 → 50戸0.25 → 100戸0.55 → 200戸0.8 → 300戸以上1.0（間は直線）
@@ -752,7 +758,10 @@ function render(){
   });
   const inView = p => view === "すべて" || (p.b.region || "その他") === view;
   // ---- 資産性 偏差値（監視中の全棟で標準化）----
-  for (const p of per) p.asset = assetBuilding(p.b, p.model, p.recs, p.list, (data.bench || {})[p.bi]?.peer);
+  const regMed = {};
+  for (const p of per) if (p.model && p.model.annual != null) (regMed[p.b.region] = regMed[p.b.region] || []).push(p.model.annual);
+  for (const k in regMed) { const xs = regMed[k]; regMed[k] = {v: median(xs), n: xs.length}; }
+  for (const p of per) p.asset = assetBuilding(p.b, p.model, p.recs, p.list, (data.bench || {})[p.bi]?.peer, regMed[p.b.region]);
   const bs = per.map(p => p.asset.score), mu = bs.reduce((a, c) => a + c, 0) / bs.length;
   const sd = Math.sqrt(bs.reduce((a, c) => a + (c - mu) ** 2, 0) / bs.length) || 1, sdT = Math.sqrt(sd * sd + 7);
   for (const p of per) {
@@ -811,11 +820,12 @@ function render(){
           return `<a class="rk" href="#b${p.bi}" data-open="b${p.bi}"><span class="rk-i">${i + 1}</span><span class="rk-n">${esc(p.b.name)}<small>${top.length ? "◎" + esc(top.join("・")) : ""}${low.length ? " ▲" + esc(low.join("・")) : ""}${p.asset.lack ? " ※一部データ不足" : ""}</small></span>
             <span class="rk-bar"><i class="${devCls(p.asset.dev)}" style="width:${Math.max(4, Math.min(100, (p.asset.dev - 30) / 45 * 100)).toFixed(0)}%"></i></span><b class="rk-d ${devCls(p.asset.dev)}">${p.asset.dev}</b></a>`; }).join("")}
         <details class="how"><summary>偏差値の出し方（調査ベース）</summary><div class="hint">
-        <b>立地28</b>：駅徒歩13（徒歩1分ごとに価格約3%差）・都心アクセス13（ターミナルまで徒歩＋乗車の分数。乗車1分ごとに約2.5%差）・路線数2。<br>
-        <b>市場評価20</b>：売値推移10（過去5年の年率をエリア平均と比べた差。補正回帰＋同じ部屋の再売出しで検算）・人気＝売れやすさ10（掲載日数の中央値7割＋値下げなしで終わった割合3割）。<br>
-        <b>建物・リスク36</b>：築年10（5年ごとに㎡単価が約8〜13%下がる）・災害リスク6（浸水想定・地盤）・タワー/板5（タワーは値上がりが大きいが希少性は低下中）・ブランド5（近年の値上がり率ランキング）・管理4（管理適正評価の公表値）・戸数3（30戸0→100戸0.55→300戸以上1.0）・将来性3（再開発）。<br>
-        <b>住戸16</b>：向き6（南と北で約15%差）・階数5・間取り/広さ5。<br>
-        各指標を0〜1に換算して重みを掛け、監視中の${per.length}棟の平均を50として標準化。データがない項目は中立（0.5）。重みは公表された価格への影響度を、この17棟の間の差の大きさに当てはめて決めた推計で、厳密な回帰分析ではありません。</div></details>
+        <b>立地25</b>：駅徒歩10・都心アクセス8（ターミナルまで徒歩＋乗車の分数）・駅力7（最寄りで一番強い駅の乗降客数。遠い駅は減点）。<br>
+        <b>都市と街15</b>：都市の市場力8（エリアの中古マンション価格の年率。東京23区・大阪市中心部ほど高い）・街の力7（区・市の住宅地の地価上昇率）。<br>
+        <b>市場評価20</b>：値上がり率10（その建物の過去5年の年率そのもの。データがなければ同じ地域で実測した建物の中央値、それもなければエリアの年率の半分で推定）・人気＝売れやすさ10（掲載日数の中央値7割＋値下げなし率3割）。<br>
+        <b>建物・リスク25</b>：築年8・災害リスク5・タワー/板4・ブランド4・管理2・戸数2。<br>
+        <b>部屋15</b>：向き6・階数5・間取り/広さ4。<br>
+        各指標を0〜1に換算して重みを掛け、監視中の${per.length}棟の平均を50として標準化。</div></details>
       </details>`; })()}
   </section>`;
 
